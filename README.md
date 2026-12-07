@@ -4,6 +4,8 @@ Trabalho de Estrutura de Dados 2 (grafos). Ruas do OpenStreetMap viram um grafo;
 furtos e roubos de celular registrados pela SSP-SP viram o risco de cada trecho;
 Dijkstra e A* (implementados à mão) encontram a rota mais curta e a mais segura.
 
+**Mapa online:** https://guilhermedantass.github.io/safe-route-sp/ (Praça da Sé → Praça da República, gerado por `src/main.py` e copiado para `docs/index.html`)
+
 ## Instalação (uma vez)
 
 ```bash
