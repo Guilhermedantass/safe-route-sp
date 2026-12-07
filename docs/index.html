@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <title>Rota segura em São Paulo</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..800&display=swap">
@@ -71,6 +72,7 @@
   .sugestoes li[aria-selected=true], .sugestoes li:hover { background: var(--concreto); }
   .sugestoes li.vazio { cursor: default; color: var(--asfalto-2); background: none; }
 
+  #instrucao .detalhe { display: block; margin-top: 6px; font-size: 12px; font-weight: 400; font-family: ui-monospace, monospace; word-break: break-word; }
   #instrucao.erro { border-left-color: var(--erro); color: var(--erro); background: #FEF3F2; }
 
   h2 { font-size: 13px; font-weight: 650; margin: 0 0 8px; color: var(--asfalto); }
@@ -333,6 +335,9 @@ function instrucao(txt, erro = false) {
 // ESTATICO: versão do GitHub Pages (gerada por src/exportar_web.py). Sem servidor,
 // o mesmo Python de src/ roda no navegador (worker.js, com o Pyodide) e responde às rotas /api/*.
 const ESTATICO = true;
+// VERSAO: marca de versão posta por exportar_web.py em todos os arquivos que a página baixa,
+// para o cache do navegador nunca juntar uma página de uma versão com dados de outra
+const VERSAO = "a9528a7ed6";
 
 // O worker atende um pedido por vez. Se chega um pedido novo do mesmo tipo
 // (ex.: o α mudou de novo) antes do anterior começar, o anterior é descartado.
@@ -346,7 +351,7 @@ function proximoPedido() {
   worker.postMessage(pedido.caminho);
 }
 function iniciarWorker() {
-  worker = new Worker("worker.js");
+  worker = new Worker(`worker.js?v=${VERSAO}`);
   worker.onmessage = e => {
     if (e.data.progresso) { instrucao(e.data.progresso); return; }
     const p = emAndamento;
@@ -358,7 +363,7 @@ function iniciarWorker() {
     }
     proximoPedido();
   };
-  worker.onerror = e => instrucao("Não foi possível carregar o Python no navegador. Recarregue a página.", true);
+  worker.onerror = e => falhaPython(e.message || "o worker não iniciou");
 }
 
 // "calculando…" fica visível enquanto houver qualquer pedido em aberto
@@ -372,6 +377,10 @@ async function api(caminho) {
     if (--abertos === 0) $("carregando").style.visibility = "hidden";
   }
 }
+function falhaPython(detalhe) {
+  instrucao(`Não foi possível carregar o Python no navegador. Recarregue a página sem cache (Ctrl+Shift+R; no celular, feche e abra a aba).<small class="detalhe">${escapar(String(detalhe)).slice(0, 300)}</small>`, true);
+}
+
 async function pedirApi(caminho) {
   if (ESTATICO) {
     if (!worker) iniciarWorker();
@@ -839,9 +848,8 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && $("anim").
   } catch (err) {
     console.error(err);
     if (err.substituido) return;
-    instrucao(ESTATICO
-      ? "Não foi possível carregar o Python no navegador. Recarregue a página."
-      : "Não foi possível falar com o servidor. Confira se ele está rodando: python src/servidor.py", true);
+    if (ESTATICO) falhaPython(err.message);
+    else instrucao("Não foi possível falar com o servidor. Confira se ele está rodando: python src/servidor.py", true);
   }
 })();
 </script>

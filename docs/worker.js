@@ -4,8 +4,10 @@
 importScripts("https://cdn.jsdelivr.net/pyodide/v0.29.0/full/pyodide.js");
 
 const progresso = texto => postMessage({ progresso: texto });
+// a mesma marca de versão com que a página abriu o worker (worker.js?v=...)
+const VERSAO = new URL(self.location.href).search;
 const texto = async arq => {
-  const r = await fetch(arq);
+  const r = await fetch(arq + VERSAO);
   if (!r.ok) throw new Error(`${arq}: ${r.status}`);
   return r.text();
 };
