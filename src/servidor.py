@@ -17,37 +17,63 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from algoritmos import a_estrela, dijkstra, metricas
-from grafo import carregar_osm, haversine
+from grafo import carregar_osm, grafo_de_json, haversine
 from main import no_mais_proximo
 from risco import aplicar_risco, ler_ocorrencias
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PAGINA = os.path.join(RAIZ, "web", "index.html")
+GRAPHML = os.path.join(RAIZ, "data", "sp.graphml")
+GRAFO_JSON = os.path.join(RAIZ, "docs", "grafo.json")
 DISTANCIA_MAXIMA = 300  # m: clique mais longe que isso de qualquer rua do grafo é recusado
 CELULA = 0.005  # graus (~500 m): lado da célula da grade de esquinas
 
 
 class Estado:
     def __init__(self):
-        g, _ = carregar_osm(os.path.join(RAIZ, "data", "sp.graphml"))
-        pontos = ler_ocorrencias(os.path.join(RAIZ, "data", "ocorrencias_sp.csv"))
         area = None  # contorno do município (gerado por baixar_grafo.py)
         caminho_area = os.path.join(RAIZ, "data", "area.geojson")
         if os.path.exists(caminho_area):
             with open(caminho_area, encoding="utf-8") as f:
                 area = json.load(f)
-        self.preparar(g, pontos, area)
+        pontos = ler_ocorrencias(os.path.join(RAIZ, "data", "ocorrencias_sp.csv"))
 
-    def preparar(self, g, pontos, area):
+        # O .graphml (~280 MB) não vai para o GitHub. Sem ele, ou se o docs/grafo.json
+        # for mais novo (gerado a partir dele), usa a versão compacta, que abre bem mais rápido
+        # e já traz o risco calculado por exportar_web.py.
+        usar_json = os.path.exists(GRAFO_JSON) and (
+            not os.path.exists(GRAPHML) or os.path.getmtime(GRAFO_JSON) >= os.path.getmtime(GRAPHML))
+        if usar_json:
+            print("Grafo: docs/grafo.json (risco já calculado por exportar_web.py)")
+            with open(GRAFO_JSON) as f:
+                g = grafo_de_json(json.load(f))
+
+            def carregar_risco(raio):
+                caminho = os.path.join(RAIZ, "docs", f"risco_{raio:g}.json")
+                if not os.path.exists(caminho):
+                    return False  # raio sem arquivo: calcula com risco.py
+                with open(caminho) as f:
+                    aplicar_risco_pronto(g, json.load(f))
+                return True
+            self.preparar(g, pontos, area, carregar_risco=carregar_risco)
+        else:
+            print("Grafo: data/sp.graphml")
+            g, _ = carregar_osm(GRAPHML)
+            self.preparar(g, pontos, area)
+
+    def preparar(self, g, pontos, area, n_ocorrencias=None, carregar_risco=None):
         """Separado do __init__ para a versão do navegador (Pyodide), que monta o
-        grafo a partir de JSON em vez de ler o .graphml."""
+        grafo a partir de JSON e não recebe as ocorrências (o risco já vem pronto)."""
         self.g, self.pontos, self.area = g, pontos, area
-        # grade de esquinas para achar a mais próxima de um clique sem olhar as ~500 mil
+        self.n_ocorrencias = len(pontos) if n_ocorrencias is None else n_ocorrencias
+        self.carregar_risco = carregar_risco
+        # grade de esquinas para achar a mais próxima de um clique sem olhar as ~200 mil
         self.grade = defaultdict(list)
         for no, (lat, lon) in g.coord.items():
             self.grade[(int(lat // CELULA), int(lon // CELULA))].append(no)
         self.riscos = {}  # raio -> risco de cada aresta, na ordem de g.arestas()
         self.perigosos = {}  # raio -> trechos da metade mais perigosa
+        self.curtas = {}  # (origem, destino, raio) -> resultado da rota mais curta (não depende do α)
         self.raio = None
         self.usar_raio(100)
 
@@ -59,7 +85,8 @@ class Estado:
             for (_, aresta), r in zip(self.g.arestas(), self.riscos[raio]):
                 aresta[2] = r
         else:
-            aplicar_risco(self.g, self.pontos, raio=raio)
+            if not (self.carregar_risco and self.carregar_risco(raio)):
+                aplicar_risco(self.g, self.pontos, raio=raio)
             self.riscos[raio] = [aresta[2] for _, aresta in self.g.arestas()]
             self.perigosos[raio] = self._trechos_perigosos()
         self.raio = raio
@@ -136,6 +163,9 @@ class Estado:
 
         resultado = {}
         for chave, a in (("curta", 0.0), ("segura", alfa)):
+            if chave == "curta" and (o, d, self.raio) in self.curtas:
+                resultado["curta"] = self.curtas[(o, d, self.raio)]  # mexer no α não muda a rota mais curta
+                continue
             info = {}
             for nome, alg in (("dijkstra", dijkstra), ("astar", a_estrela)):
                 t = time.perf_counter()
@@ -156,7 +186,20 @@ class Estado:
                 "risco_medio": round(risco / dist, 3) if dist else 0,
             })
             resultado[chave] = info
+            if chave == "curta":
+                if len(self.curtas) > 100:
+                    self.curtas.clear()
+                self.curtas[(o, d, self.raio)] = info
         return resultado
+
+
+def aplicar_risco_pronto(g, ks):
+    """Risco calculado antes por exportar_web.py (com risco.py): para cada trecho de
+    g.por_trecho, k tal que risco = k / número de arestas, o mesmo valor exato do percentil."""
+    n = sum(len(arestas) for arestas in g.adj.values())
+    for arestas, k in zip(g.por_trecho, ks):
+        for aresta in arestas:
+            aresta[2] = k / n
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -185,7 +228,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(corpo)
             elif url.path == "/api/info":
                 self._json(200, {"limites": e.limites(), "area": e.area,
-                                 "ocorrencias": len(e.pontos), "nos": len(e.g)})
+                                 "ocorrencias": e.n_ocorrencias, "nos": len(e.g)})
             elif url.path == "/api/risco":
                 e.usar_raio(float(q.get("raio", 100)))
                 caixa = [float(x) for x in q["caixa"].split(",")] if "caixa" in q else None

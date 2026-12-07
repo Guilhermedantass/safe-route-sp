@@ -18,12 +18,12 @@ async function iniciar() {
   py.FS.mkdirTree("/app");
   for (const m of ["algoritmos.py", "grafo.py", "risco.py", "main.py", "servidor.py"])
     py.FS.writeFile(`/app/${m}`, await texto(`py/${m}`));
-  progresso("Baixando as ruas e as ocorrências da cidade…");
-  const [grafo, pontos, area] = await Promise.all([texto("grafo.json"), texto("ocorrencias.json"), texto("area.geojson")]);
+  progresso("Baixando as ruas da cidade…");
+  const [grafo, area] = await Promise.all([texto("grafo.json"), texto("area.geojson")]);
   py.globals.set("GRAFO_JSON", grafo);
-  py.globals.set("PONTOS_JSON", pontos);
   py.globals.set("AREA_JSON", area);
-  progresso("Montando o grafo e medindo o risco de cada rua…");
+  py.globals.set("VERSAO", VERSAO);
+  progresso("Montando o grafo…");
   return py.runPython(`
 import json, sys, types
 sys.path.insert(0, "/app")
@@ -31,23 +31,26 @@ sys.path.insert(0, "/app")
 # aqui os dados já chegam em JSON, então bastam módulos vazios para os imports
 for nome in ("osmnx", "pandas", "folium"):
     sys.modules[nome] = types.ModuleType(nome)
-from grafo import Grafo
-from servidor import Estado, Handler
+from pyodide.http import open_url
+from grafo import grafo_de_json
+from servidor import Estado, Handler, aplicar_risco_pronto
 
 dados = json.loads(GRAFO_JSON)
-g = Grafo()
-for i, (lat, lon) in enumerate(dados["coord"]):
-    g.add_no(i, lat, lon)
-for u, v, comp in dados["mao_dupla"]:  # ruas a pé: quase todas valem nos dois sentidos
-    g.add_aresta(u, v, comp)
-    g.add_aresta(v, u, comp)
-for u, v, comp in dados["mao_unica"]:
-    g.add_aresta(u, v, comp)
+g = grafo_de_json(dados)
+n_ocorrencias = dados["ocorrencias"]
 del dados, GRAFO_JSON
 
+def carregar_risco(raio):
+    """Risco já calculado por exportar_web.py: baixa só o arquivo do raio pedido."""
+    try:
+        ks = json.load(open_url(f"risco_{raio:g}.json{VERSAO}"))  # num worker, pedido síncrono é permitido
+    except Exception:
+        raise ValueError(f"Não há risco calculado para o raio de {raio:g} m.")
+    aplicar_risco_pronto(g, ks)
+    return True
+
 estado = Estado.__new__(Estado)
-estado.preparar(g, [tuple(p) for p in json.loads(PONTOS_JSON)], json.loads(AREA_JSON))
-del PONTOS_JSON
+estado.preparar(g, [], json.loads(AREA_JSON), n_ocorrencias=n_ocorrencias, carregar_risco=carregar_risco)
 
 class Requisicao(Handler):
     """Handler do servidor.py sem socket: guarda a resposta em vez de enviá-la."""

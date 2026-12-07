@@ -48,3 +48,23 @@ def carregar_osm(caminho_graphml):
     for (u, v), comp in melhor.items():
         g.add_aresta(u, v, comp)
     return g, G_osm
+
+
+def grafo_de_json(dados):
+    """Monta o grafo a partir da versão compacta gerada por exportar_web.py
+    (docs/grafo.json): só posição das esquinas e comprimento dos trechos.
+    Rua de mão dupla vem uma vez só e vira duas arestas.
+    Guarda em g.por_trecho as arestas de cada trecho do arquivo, na mesma ordem,
+    para receber o risco já calculado (docs/risco_<raio>.json)."""
+    g = Grafo()
+    for i, (lat, lon) in enumerate(dados["coord"]):
+        g.add_no(i, lat, lon)
+    g.por_trecho = []
+    for u, v, comp in dados["mao_dupla"]:
+        g.add_aresta(u, v, comp)
+        g.add_aresta(v, u, comp)
+        g.por_trecho.append((g.adj[u][-1], g.adj[v][-1]))
+    for u, v, comp in dados["mao_unica"]:
+        g.add_aresta(u, v, comp)
+        g.por_trecho.append((g.adj[u][-1],))
+    return g

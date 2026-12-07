@@ -16,11 +16,14 @@ python3 -m venv .venv
 
 ## Dados (uma vez)
 
-O repositório já traz `data/ocorrencias_sp.csv` (as ocorrências filtradas) e a
-versão da página em `docs/`. Só o grafo da cidade (`data/sp.graphml`, ~280 MB)
-fica de fora, por passar do limite do GitHub: rode o passo 1 antes de usar
-`servidor.py` ou `main.py` (~5 min, ~4,5 GB de RAM). Os passos 2 e 3 só são
-necessários para atualizar as ocorrências.
+O repositório já traz tudo o que a página interativa precisa: as ocorrências
+filtradas (`data/ocorrencias_sp.csv`) e o grafo da cidade em versão compacta
+(`docs/grafo.json`, 11 MB), com o risco de cada rua já calculado
+(`docs/risco_<raio>.json`). Depois de instalar, `servidor.py` já funciona.
+
+O grafo completo do OSMnx (`data/sp.graphml`, ~280 MB) fica de fora por passar do
+limite do GitHub. Ele só é necessário para `main.py` e para atualizar as ruas
+(passo 1: ~5 min, ~4,5 GB de RAM). Os passos 2 e 3 servem para atualizar as ocorrências.
 
 ```bash
 # 1. Ruas e contorno do município de São Paulo (OpenStreetMap; a cidade inteira demora)
@@ -57,12 +60,14 @@ Links diretos (bons para a apresentação):
 O GitHub Pages só serve arquivos, então a página online não usa o `servidor.py`:
 o [Pyodide](https://pyodide.org) roda no navegador (num Web Worker, `web/worker.js`)
 os mesmos `algoritmos.py`, `risco.py` e `servidor.py`, e o grafo e as ocorrências
-vão em JSON. A primeira abertura baixa e monta o grafo da cidade inteira, então
-leva um tempo; depois disso as rotas são calculadas no próprio navegador. Depois de
+vão em JSON. O risco de cada rua, que não depende de onde o visitante clica, é
+calculado antes por `exportar_web.py` (com o mesmo `risco.py`) para os quatro raios
+do seletor; o navegador só baixa o resultado. As rotas são calculadas no próprio
+navegador pelo `algoritmos.py`. Depois de
 mudar o código ou os dados:
 
 ```bash
-.venv/bin/python src/exportar_web.py   # regenera docs/ (página, py/, grafo.json, ocorrencias.json)
+.venv/bin/python src/exportar_web.py   # regenera docs/ (página, py/, grafo.json, risco_<raio>.json; precisa de data/sp.graphml)
 .venv/bin/python src/main.py && cp mapa.html docs/mapa.html   # se quiser atualizar o mapa estático
 git add docs src web && git commit -m "Atualiza página" && git push
 ```
@@ -100,6 +105,7 @@ Origem e destino (Praça da Sé → Praça da República) ficam em `src/main.py`
 - `src/main.py` — compara as rotas e gera `mapa.html`
 - `src/servidor.py` + `web/index.html` — página interativa (Leaflet)
 - `src/exportar_web.py` + `web/worker.js` — versão do GitHub Pages em `docs/`
+  (`servidor.py` também usa `docs/grafo.json` quando não há `data/sp.graphml`, ou quando o JSON é mais novo)
 
 A busca de endereços usa o [Photon](https://photon.komoot.io), geocodificador
 gratuito feito sobre o OpenStreetMap. Só o texto digitado (ou o ponto clicado,
