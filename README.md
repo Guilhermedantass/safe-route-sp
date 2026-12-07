@@ -1,0 +1,80 @@
+# Rota mais curta x rota mais segura — Centro de São Paulo
+
+Trabalho de Estrutura de Dados 2 (grafos). Ruas do OpenStreetMap viram um grafo;
+furtos e roubos de celular registrados pela SSP-SP viram o risco de cada trecho;
+Dijkstra e A* (implementados à mão) encontram a rota mais curta e a mais segura.
+
+## Instalação (uma vez)
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+## Dados (uma vez)
+
+```bash
+# 1. Ruas e contorno dos 8 distritos do Centro (OpenStreetMap, ~4 min)
+.venv/bin/python src/baixar_grafo.py
+
+# 2. Boletins de ocorrência da SSP-SP (108 MB)
+mkdir -p data/ssp
+curl -L -o data/ssp/CelularesSubtraidos_2025.xlsx \
+  https://www.ssp.sp.gov.br/assets/estatistica/transparencia/baseDados/celularesSub/CelularesSubtraidos_2025.xlsx
+
+# 3. Filtra a região do grafo e remove BOs duplicados (~1 min)
+.venv/bin/python src/preparar_dados.py data/ssp/CelularesSubtraidos_2025.xlsx
+```
+
+## Página interativa
+
+```bash
+.venv/bin/python src/servidor.py     # depois abra http://localhost:8000  (Ctrl+C para parar)
+```
+
+Clique no mapa para marcar a origem e depois o destino. Os pontos podem ser
+arrastados; o controle de α e a escala do risco recalculam a rota na hora.
+O painel mostra distância, risco médio e nós visitados por Dijkstra e A*.
+O botão **"Animar a busca"** abre dois mapas lado a lado e desenha, na ordem
+real das visitas, a árvore de busca do Dijkstra e a do A* para a rota atual.
+
+Links diretos (bons para a apresentação):
+
+- `http://localhost:8000/?o=-23.5265,-46.6420&d=-23.5690,-46.6200`: abre com a rota Bom Retiro → Cambuci calculada
+- acrescente `&anim=curta` ou `&anim=segura` para abrir direto na animação
+
+## Rodar pelo terminal
+
+```bash
+.venv/bin/python src/main.py                     # padrão: alfa 5, raio 100 m
+.venv/bin/python src/main.py --alfa 10           # prioriza mais a segurança
+.venv/bin/python src/main.py --raio 50           # risco na escala da rua (300 = da região)
+.venv/bin/python src/main.py --demo              # crimes FICTÍCIOS, só para testar o código
+```
+
+Depois abra `mapa.html` no navegador.
+
+| Opção | O que faz | Padrão |
+|---|---|---|
+| `--alfa` | peso da segurança: `peso = comprimento × (1 + alfa × risco)`. 0 = só distância | 5 |
+| `--raio` | raio (m) em volta de cada trecho usado para contar as ocorrências | 100 |
+| `--ocorrencias` | CSV gerado por `preparar_dados.py` | `data/ocorrencias_centro.csv` |
+| `--demo` | usa ocorrências sorteadas (não são dados reais) | desligado |
+
+Origem e destino (Praça da Sé → Praça da República) ficam em `src/main.py`
+(`PRACA_DA_SE`, `PRACA_DA_REPUBLICA`).
+
+## Arquivos
+
+- `src/grafo.py` — grafo em lista de adjacência + distância haversine
+- `src/algoritmos.py` — Dijkstra e A* com heap binário
+- `src/risco.py` — risco por raio (grade espacial) normalizado por percentil
+- `src/preparar_dados.py` — limpa a planilha da SSP
+- `src/baixar_grafo.py` — baixa as ruas e o contorno dos distritos (`--so-area`: só o contorno)
+- `src/main.py` — compara as rotas e gera `mapa.html`
+- `src/servidor.py` + `web/index.html` — página interativa (Leaflet)
+
+## Limitações dos dados
+
+A SSP avisa que a base de celulares subtraídos não é estatística oficial: é bruta,
+só contém crimes registrados em BO e parte dos registros não tem coordenada.

@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Rota segura no Centro de SP</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..800&display=swap">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  /* Paleta inspirada na sinalização do Metrô de São Paulo */
+  :root {
+    --asfalto: #23272F;      /* texto */
+    --asfalto-2: #5C6370;    /* texto secundário */
+    --concreto: #F2F3F1;     /* fundo do painel */
+    --linha: #D9DCD6;        /* divisões, trechos tranquilos */
+    --azul: #0455A1;         /* Linha 1-Azul: rota mais curta */
+    --lilas: #9B3894;        /* Linha 5-Lilás: rota mais segura */
+    --verde: #007E5E;        /* Linha 2-Verde: origem */
+    --amarela: #FFD400;      /* risco: mais perigosa que 50% */
+    --laranja: #F28C28;      /* 75% */
+    --vermelha: #EE372F;     /* 90% */
+    --erro: #B42318;
+    --noite: #1B1F26;        /* fundo da animação */
+    --jade: #00B39A;         /* A* na animação */
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: "Archivo", system-ui, sans-serif; font-stretch: 100%;
+    font-size: 15px; line-height: 1.45; color: var(--asfalto);
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 3px solid var(--azul); outline-offset: 2px; }
+  #mapa { position: absolute; inset: 0; background: #E5E6E3; }
+
+  /* ---------- painel ---------- */
+  #painel {
+    position: absolute; z-index: 1000; top: 16px; left: 16px; bottom: 16px; width: 372px;
+    display: flex; flex-direction: column;
+    background: var(--concreto); border-radius: 18px;
+    box-shadow: 0 1px 2px rgba(35,39,47,.12), 0 12px 32px rgba(35,39,47,.18);
+    overflow: hidden;
+  }
+  .rolagem { flex: 1; overflow-y: auto; padding: 22px 24px 8px; }
+  h1 {
+    font-stretch: 125%; font-weight: 750; font-size: 30px; line-height: 1.02;
+    letter-spacing: -.01em; margin: 0 0 10px;
+  }
+  .sub { margin: 0 0 18px; color: var(--asfalto-2); font-size: 14px; max-width: 34ch; }
+
+  #instrucao {
+    margin: 0 0 22px; padding: 12px 14px; border-radius: 10px;
+    background: #fff; border-left: 4px solid var(--verde); font-weight: 500;
+  }
+  #instrucao.erro { border-left-color: var(--erro); color: var(--erro); background: #FEF3F2; }
+
+  h2 { font-size: 13px; font-weight: 650; margin: 0 0 8px; color: var(--asfalto); }
+  .bloco { margin-bottom: 20px; }
+
+  /* controle de prioridade */
+  .extremos { display: flex; justify-content: space-between; font-weight: 650; font-size: 14px; }
+  .extremos span:first-child { color: var(--azul); }
+  .extremos span:last-child { color: var(--lilas); }
+  input[type=range] {
+    -webkit-appearance: none; appearance: none; width: 100%; height: 28px; margin: 2px 0 0;
+    background: transparent; cursor: pointer;
+  }
+  input[type=range]::-webkit-slider-runnable-track {
+    height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--azul), var(--lilas));
+  }
+  input[type=range]::-moz-range-track {
+    height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--azul), var(--lilas));
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 22px; height: 22px; margin-top: -8px; border-radius: 50%;
+    background: #fff; border: 5px solid var(--asfalto);
+  }
+  input[type=range]::-moz-range-thumb {
+    width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 5px solid var(--asfalto);
+  }
+  .nota { margin: 2px 0 0; font-size: 13px; color: var(--asfalto-2); }
+
+  /* seletor segmentado */
+  .segmentos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; padding: 3px; background: var(--linha); border-radius: 10px; }
+  .segmentos.dois { grid-template-columns: 1fr 1fr; }
+  .segmentos button {
+    border: 0; background: transparent; border-radius: 8px; padding: 7px 4px; cursor: pointer;
+    font-size: 13px; font-weight: 550; line-height: 1.2;
+  }
+  .segmentos button small { display: block; font-size: 11px; font-weight: 400; color: var(--asfalto-2); }
+  .segmentos button[aria-pressed=true] { background: #fff; box-shadow: 0 1px 2px rgba(35,39,47,.2); }
+
+  /* interruptor */
+  .interruptor { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; font-weight: 500; }
+  .interruptor input { position: absolute; opacity: 0; pointer-events: none; }
+  .interruptor .trilho { width: 40px; height: 24px; border-radius: 12px; background: var(--linha); position: relative; flex: none; transition: background .15s; }
+  .interruptor .trilho::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .15s; }
+  .interruptor input:checked + .trilho { background: var(--asfalto); }
+  .interruptor input:checked + .trilho::after { transform: translateX(16px); }
+  .interruptor input:focus-visible + .trilho { outline: 3px solid var(--azul); outline-offset: 2px; }
+
+  .escala { display: flex; gap: 12px; margin-top: 10px; font-size: 12px; color: var(--asfalto-2); flex-wrap: wrap; }
+  .escala i { display: inline-block; width: 14px; height: 6px; border-radius: 3px; margin-right: 5px; vertical-align: middle; }
+
+  /* ---------- resultado: as rotas como linhas de metrô ---------- */
+  #resultado { border-bottom: 1px solid var(--linha); padding-bottom: 14px; margin-bottom: 20px; }
+  .rota { margin-bottom: 16px; }
+  .rota-cab { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 6px; }
+  .rota-nome { font-weight: 650; color: var(--cor); }
+  .rota-dist { font-stretch: 125%; font-weight: 750; font-size: 24px; line-height: 1; font-variant-numeric: tabular-nums; }
+  .rota-dist small { font-size: 14px; font-weight: 550; margin-left: 2px; }
+  .faixa-wrap { display: flex; align-items: center; }
+  .estacao { width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 4px solid var(--cor); flex: none; position: relative; z-index: 1; }
+  .faixa {
+    display: flex; height: 12px; margin: 0 -2px; border-radius: 2px; overflow: hidden;
+    box-shadow: 0 0 0 2px var(--cor);
+  }
+  .faixa span { height: 100%; }
+  .rota-meta { margin-top: 6px; font-size: 13px; color: var(--asfalto-2); }
+  .rota-meta b { color: var(--asfalto); font-variant-numeric: tabular-nums; }
+  .resumo { margin: 4px 0 18px; font-size: 15px; font-weight: 500; max-width: 36ch; }
+
+  .algos { margin-bottom: 14px; }
+  .algo { display: grid; grid-template-columns: 70px 1fr auto; align-items: center; gap: 10px; margin: 5px 0; font-size: 13px; }
+  .algo .barra { height: 8px; border-radius: 4px; background: var(--linha); overflow: hidden; }
+  .algo .barra div { height: 100%; background: var(--asfalto); border-radius: 4px; }
+  .algo b { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 52px; text-align: right; }
+
+  .primario {
+    width: 100%; border: 0; border-radius: 12px; padding: 13px 16px; margin: 4px 0 8px; cursor: pointer;
+    background: var(--asfalto); color: #fff; font-weight: 650; font-size: 15px;
+  }
+  .primario:hover { background: #000; }
+  .primario:disabled { background: var(--linha); color: var(--asfalto-2); cursor: default; }
+
+  .rodape {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 12px 24px; border-top: 1px solid var(--linha); font-size: 12px; color: var(--asfalto-2);
+  }
+  .rodape button { border: 0; background: none; padding: 4px 0; cursor: pointer; font-weight: 600; color: var(--asfalto); text-decoration: underline; text-underline-offset: 3px; }
+  .rodape button:disabled { color: var(--asfalto-2); text-decoration: none; cursor: default; }
+  #carregando { font-size: 12px; color: var(--asfalto-2); visibility: hidden; }
+
+  /* rótulos dos distritos no mapa */
+  .rotulo { background: transparent; border: none; box-shadow: none; color: #4B525C;
+            font-family: "Archivo", sans-serif; font-stretch: 125%; font-weight: 650; font-size: 12px;
+            text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; }
+  .rotulo::before { display: none; }
+  .leaflet-container { font-family: "Archivo", sans-serif; }
+
+  /* ---------- animação da busca ---------- */
+  #anim { display: none; position: fixed; inset: 0; z-index: 2000; background: var(--noite); color: #E8EAED; flex-direction: column; }
+  #anim.aberto { display: flex; }
+  #anim header { display: flex; align-items: center; gap: 16px; padding: 18px 22px 12px; flex-wrap: wrap; }
+  #anim h2 { font-stretch: 125%; font-weight: 700; font-size: 22px; margin: 0 auto 0 0; color: #fff; }
+  #anim .segmentos { background: #2A303A; }
+  #anim .segmentos button { color: #C9CDD3; }
+  #anim .segmentos button[aria-pressed=true] { background: #454D5A; color: #fff; box-shadow: none; }
+  .botao-escuro { border: 1px solid #3A4250; background: #2A303A; color: #fff; border-radius: 10px; padding: 7px 14px; cursor: pointer; font-weight: 550; }
+  .botao-escuro:hover { background: #343B47; }
+  #anim .lados { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 0 10px 10px; min-height: 0; }
+  #anim .lado { display: flex; flex-direction: column; min-height: 0; }
+  #anim .placar { display: flex; align-items: baseline; justify-content: space-between; padding: 4px 6px 8px; }
+  #anim .placar .nome { font-stretch: 125%; font-weight: 750; font-size: 20px; color: var(--cor); }
+  #anim .placar .num { font-stretch: 125%; font-weight: 700; font-size: 20px; font-variant-numeric: tabular-nums; color: #fff; }
+  #anim .placar .num small { font-size: 13px; font-weight: 450; color: #9AA1AC; margin-left: 6px; font-stretch: 100%; }
+  #anim .progresso { height: 4px; background: #2A303A; border-radius: 2px; margin: 0 6px 8px; }
+  #anim .progresso div { height: 100%; width: 0; background: var(--cor); border-radius: 2px; }
+  #anim .mini { flex: 1; border-radius: 12px; background: #262A30; }
+  #veredito { padding: 2px 22px 18px; min-height: 44px; font-size: 16px; max-width: 90ch; }
+  #veredito b { font-weight: 700; }
+
+  /* ---------- celular: painel vira gaveta ---------- */
+  @media (max-width: 720px) {
+    #painel { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 58vh; border-radius: 18px 18px 0 0; }
+    .rolagem { padding: 18px 18px 6px; }
+    h1 { font-size: 24px; }
+    .rodape { padding: 10px 18px; }
+    #anim .lados { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+    #anim h2 { font-size: 18px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<div id="mapa" aria-label="Mapa do Centro de São Paulo"></div>
+
+<aside id="painel">
+  <div class="rolagem">
+    <h1>Rota segura<br>no Centro</h1>
+    <p class="sub" id="fonte">Caminhos a pé que desviam das ruas com mais furtos e roubos de celular registrados em 2025.</p>
+
+    <p id="instrucao" role="status">Clique no mapa para marcar a origem.</p>
+
+    <section id="resultado" hidden aria-live="polite"></section>
+
+    <div class="bloco">
+      <div class="extremos"><span>Mais curta</span><span>Mais segura</span></div>
+      <input type="range" id="alfa" min="0" max="20" step="0.5" value="5" aria-label="Prioridade da segurança">
+      <p class="nota">Peso da segurança: <b id="alfaTxt">5</b> <span id="alfaDica">(cada rua pesa até 6× o seu comprimento)</span></p>
+    </div>
+
+    <div class="bloco">
+      <h2>Raio usado para medir o perigo de cada rua</h2>
+      <div class="segmentos" id="raio" role="group" aria-label="Raio do risco">
+        <button type="button" data-v="50" aria-pressed="false">Rua<small>50 m</small></button>
+        <button type="button" data-v="100" aria-pressed="true">Quarteirão<small>100 m</small></button>
+        <button type="button" data-v="200" aria-pressed="false">Vizinhança<small>200 m</small></button>
+        <button type="button" data-v="300" aria-pressed="false">Região<small>300 m</small></button>
+      </div>
+    </div>
+
+    <div class="bloco">
+      <label class="interruptor">Pintar as ruas perigosas
+        <input type="checkbox" id="mostrarRisco" checked><span class="trilho"></span>
+      </label>
+      <div class="escala">
+        <span><i style="background:var(--amarela)"></i>pior que 50% do Centro</span>
+        <span><i style="background:var(--laranja)"></i>75%</span>
+        <span><i style="background:var(--vermelha)"></i>90%</span>
+      </div>
+    </div>
+
+    <div class="bloco">
+      <h2>Mapa</h2>
+      <div class="segmentos dois" id="fundo" role="group" aria-label="Fundo do mapa">
+        <button type="button" data-v="limpo" aria-pressed="true">Limpo</button>
+        <button type="button" data-v="nomes" aria-pressed="false">Com nomes de rua</button>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="rodape">
+    <button type="button" id="limpar" disabled>Limpar pontos</button>
+    <span id="carregando">calculando…</span>
+    <span>SSP-SP e OpenStreetMap</span>
+  </div>
+</aside>
+
+<div id="anim" role="dialog" aria-modal="true" aria-labelledby="animTitulo">
+  <header>
+    <h2 id="animTitulo">Como cada algoritmo procura a rota</h2>
+    <div class="segmentos" id="velocidade" role="group" aria-label="Velocidade" style="grid-template-columns:repeat(3,auto)">
+      <button type="button" data-v="6" aria-pressed="false">Lenta</button>
+      <button type="button" data-v="20" aria-pressed="true">Normal</button>
+      <button type="button" data-v="70" aria-pressed="false">Rápida</button>
+    </div>
+    <button type="button" class="botao-escuro" id="repetir">Repetir</button>
+    <button type="button" class="botao-escuro" id="fecharAnim">Fechar</button>
+  </header>
+  <div class="lados">
+    <div class="lado" style="--cor: var(--amarela)">
+      <div class="placar"><span class="nome">Dijkstra</span><span class="num" id="contDij">0</span></div>
+      <div class="progresso"><div id="barraDij"></div></div>
+      <div class="mini" id="mapaDij"></div>
+    </div>
+    <div class="lado" style="--cor: var(--jade)">
+      <div class="placar"><span class="nome">A*</span><span class="num" id="contA">0</span></div>
+      <div class="progresso"><div id="barraA"></div></div>
+      <div class="mini" id="mapaA"></div>
+    </div>
+  </div>
+  <p id="veredito" aria-live="polite"></p>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const C = {
+  azul: css("--azul"), lilas: css("--lilas"), verde: css("--verde"), asfalto: css("--asfalto"),
+  amarela: css("--amarela"), laranja: css("--laranja"), vermelha: css("--vermelha"),
+  linha: css("--linha"), jade: css("--jade"),
+};
+const fmt = (n, casas = 0) => n.toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas });
+const distTxt = m => m >= 1000 ? `${fmt(m / 1000, 2)}<small>km</small>` : `${fmt(m)}<small>m</small>`;
+const corRisco = r => r >= 0.9 ? C.vermelha : r >= 0.75 ? C.laranja : r >= 0.5 ? C.amarela : C.linha;
+
+// ---------- mapa ----------
+const esri = s => `https://server.arcgisonline.com/ArcGIS/rest/services/${s}/MapServer/tile/{z}/{y}/{x}`;
+const fundos = {
+  limpo: L.tileLayer(esri("Canvas/World_Light_Gray_Base"), { attribution: "Tiles &copy; Esri, HERE, Garmin", maxZoom: 16, maxNativeZoom: 16 }),
+  nomes: L.tileLayer(esri("World_Street_Map"), { attribution: "Tiles &copy; Esri, HERE, Garmin, OpenStreetMap", maxZoom: 19 }),
+};
+const mapa = L.map("mapa", { zoomControl: false, layers: [fundos.limpo] }).setView([-23.547, -46.637], 14);
+L.control.zoom({ position: "bottomright" }).addTo(mapa);
+const camadaRisco = L.layerGroup().addTo(mapa);
+const camadaRotas = L.layerGroup().addTo(mapa);
+let origem = null, destino = null;
+
+function instrucao(txt, erro = false) {
+  $("instrucao").innerHTML = txt;
+  $("instrucao").className = erro ? "erro" : "";
+}
+
+async function api(caminho) {
+  const resp = await fetch(caminho);
+  const dados = await resp.json();
+  if (!resp.ok) throw new Error(dados.erro || "O servidor não conseguiu responder.");
+  return dados;
+}
+
+// seletores segmentados
+function segmentado(id, aoMudar) {
+  const grupo = $(id);
+  grupo.addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (!b || b.getAttribute("aria-pressed") === "true") return;
+    for (const x of grupo.querySelectorAll("button")) x.setAttribute("aria-pressed", x === b);
+    aoMudar(b.dataset.v);
+  });
+  return () => grupo.querySelector("[aria-pressed=true]").dataset.v;
+}
+const raioAtual = segmentado("raio", async () => { await carregarRisco(); calcular(); });
+const velocidadeAtual = segmentado("velocidade", () => {});
+segmentado("fundo", v => {
+  for (const [k, camada] of Object.entries(fundos)) k === v ? camada.addTo(mapa) : mapa.removeLayer(camada);
+});
+
+async function carregarRisco() {
+  camadaRisco.clearLayers();
+  if (!$("mostrarRisco").checked) return;
+  const trechos = await api(`/api/risco?raio=${raioAtual()}`);
+  for (const [la1, lo1, la2, lo2, r] of trechos) {
+    L.polyline([[la1, lo1], [la2, lo2]], { color: corRisco(r), weight: r >= 0.9 ? 3 : 2, opacity: 0.8, interactive: false }).addTo(camadaRisco);
+  }
+}
+
+// marcadores no estilo de estação
+const estacao = (cor, interna) => L.divIcon({
+  className: "", iconSize: [26, 26], iconAnchor: [13, 13],
+  html: `<div style="width:26px;height:26px;border-radius:50%;background:${cor};border:4px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.45);display:grid;place-items:center">
+           ${interna ? '<div style="width:8px;height:8px;border-radius:50%;background:#fff"></div>' : ""}</div>`,
+});
+function marcador(latlng, tipo) {
+  const icone = tipo === "origem" ? estacao(C.verde, false) : estacao(C.asfalto, true);
+  const m = L.marker(latlng, { icon: icone, draggable: true, title: tipo === "origem" ? "Origem" : "Destino", keyboard: true }).addTo(mapa);
+  m.on("dragend", calcular);
+  return m;
+}
+
+// ---------- área válida (contorno real dos distritos) ----------
+let aneis = [], areaGeo = null;
+function desenharArea(geojson) {
+  areaGeo = geojson;
+  for (const f of geojson.features) {
+    const polys = f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates;
+    for (const p of polys) aneis.push(p[0].map(([lon, lat]) => [lat, lon]));
+  }
+  const mundo = [[-90, -180], [-90, 180], [90, 180], [90, -180]];
+  L.polygon([mundo, ...aneis], { stroke: false, fillColor: C.asfalto, fillOpacity: 0.32, interactive: false }).addTo(mapa);
+  L.geoJSON(geojson, {
+    interactive: false,
+    style: { color: C.asfalto, weight: 1.2, opacity: 0.5, dashArray: "2 5", fill: false },
+    onEachFeature: (f, camada) => L.tooltip({ permanent: true, direction: "center", className: "rotulo", interactive: false })
+      .setLatLng(camada.getBounds().getCenter()).setContent(f.properties.nome).addTo(mapa),
+  }).addTo(mapa);
+}
+function dentroDaArea(lat, lon) {
+  if (!aneis.length) return true;
+  return aneis.some(anel => {
+    let dentro = false;
+    for (let i = 0, j = anel.length - 1; i < anel.length; j = i++) {
+      const [yi, xi] = anel[i], [yj, xj] = anel[j];
+      if ((yi > lat) !== (yj > lat) && lon < (xj - xi) * (lat - yi) / (yj - yi) + xi) dentro = !dentro;
+    }
+    return dentro;
+  });
+}
+
+mapa.on("click", e => {
+  if (!dentroDaArea(e.latlng.lat, e.latlng.lng)) {
+    instrucao("Esse ponto fica fora da área estudada. Clique na parte clara do mapa, dentro dos 8 distritos.", true);
+    return;
+  }
+  if (origem && destino) limpar();
+  if (!origem) {
+    origem = marcador(e.latlng, "origem");
+    $("limpar").disabled = false;
+    instrucao("Agora clique no destino.");
+  } else {
+    destino = marcador(e.latlng, "destino");
+    calcular();
+  }
+});
+
+function limpar() {
+  for (const m of [origem, destino]) if (m) mapa.removeLayer(m);
+  origem = destino = null;
+  camadaRotas.clearLayers();
+  $("resultado").hidden = true;
+  $("resultado").innerHTML = "";
+  $("limpar").disabled = true;
+  instrucao("Clique no mapa para marcar a origem.");
+}
+
+// linha de metrô no mapa: contorno branco + cor da linha
+function desenharLinha(coords, cor, tracejada) {
+  L.polyline(coords, { color: "#fff", weight: 11, opacity: 0.95, interactive: false }).addTo(camadaRotas);
+  L.polyline(coords, { color: cor, weight: 6, opacity: 1, dashArray: tracejada ? "1 10" : null, lineCap: "round" }).addTo(camadaRotas);
+}
+
+let pedido = 0, ultimo = null;
+async function calcular() {
+  if (!origem || !destino) return;
+  const meu = ++pedido;
+  const o = origem.getLatLng(), d = destino.getLatLng();
+  $("carregando").style.visibility = "visible";
+  try {
+    const r = await api(`/api/rota?olat=${o.lat}&olon=${o.lng}&dlat=${d.lat}&dlon=${d.lng}&alfa=${$("alfa").value}&raio=${raioAtual()}`);
+    if (meu !== pedido) return;
+    ultimo = r;
+    camadaRotas.clearLayers();
+    const mesma = r.curta.distancia === r.segura.distancia && r.curta.risco_medio === r.segura.risco_medio;
+    if (!mesma) desenharLinha(r.curta.coords, C.azul, false);
+    desenharLinha(r.segura.coords, mesma ? C.azul : C.lilas, false);
+    mostrar(r, mesma);
+    instrucao("Arraste os pontos ou mude o peso da segurança para comparar.");
+  } catch (err) {
+    if (meu !== pedido) return;
+    camadaRotas.clearLayers();
+    $("resultado").hidden = true;
+    instrucao(err.message, true);
+  } finally {
+    if (meu === pedido) $("carregando").style.visibility = "hidden";
+  }
+}
+
+function faixa(rota, maior) {
+  const partes = rota.perfil.map(([comp, r]) => `<span style="width:${100 * comp / rota.distancia}%;background:${corRisco(r)}"></span>`).join("");
+  return `<div class="faixa-wrap"><span class="estacao"></span>
+            <div class="faixa" style="width:calc(${100 * rota.distancia / maior}% - 28px)">${partes}</div>
+            <span class="estacao"></span></div>`;
+}
+
+function blocoRota(nome, cor, rota, maior) {
+  return `<div class="rota" style="--cor:${cor}">
+    <div class="rota-cab"><span class="rota-nome">${nome}</span><span class="rota-dist">${distTxt(rota.distancia)}</span></div>
+    ${faixa(rota, maior)}
+    <div class="rota-meta">Passa, em média, por ruas mais perigosas que <b>${fmt(100 * rota.risco_medio)}%</b> do Centro</div>
+  </div>`;
+}
+
+function mostrar(r, mesma) {
+  const c = r.curta, s = r.segura;
+  const maior = Math.max(c.distancia, s.distancia);
+  let html;
+  if (mesma) {
+    html = blocoRota("Mais curta e mais segura", C.azul, c, maior)
+      + `<p class="resumo">Com esse peso, a rota mais curta já é a mais segura. Aumente o peso da segurança para ver um desvio.</p>`;
+  } else {
+    const extra = s.distancia - c.distancia;
+    const menosRisco = c.risco_medio ? Math.round(100 * (1 - s.risco_medio / c.risco_medio)) : 0;
+    html = blocoRota("Mais curta", C.azul, c, maior) + blocoRota("Mais segura", C.lilas, s, maior)
+      + `<p class="resumo">A rota segura anda ${extra >= 1000 ? fmt(extra / 1000, 1) + " km" : fmt(extra) + " m"} a mais (+${fmt(100 * extra / c.distancia)}%) e passa por ruas ${fmt(menosRisco)}% menos perigosas.</p>`;
+  }
+  const dj = s.dijkstra.visitados, a = s.astar.visitados, top = Math.max(dj, a);
+  html += `<div class="algos">
+      <h2>Esquinas examinadas para achar a rota ${mesma ? "" : "segura"}</h2>
+      <div class="algo"><span>Dijkstra</span><div class="barra"><div style="width:${100 * dj / top}%"></div></div><b>${fmt(dj)}</b></div>
+      <div class="algo"><span>A*</span><div class="barra"><div style="width:${100 * a / top}%"></div></div><b>${fmt(a)}</b></div>
+    </div>
+    <button type="button" class="primario" id="abrirAnim">Ver a busca acontecer</button>
+    <div class="segmentos dois" id="qual" role="group" aria-label="Rota da animação">
+      <button type="button" data-v="curta" aria-pressed="${qualAnim === "curta"}">Rota mais curta</button>
+      <button type="button" data-v="segura" aria-pressed="${qualAnim === "segura"}">Rota mais segura</button>
+    </div>`;
+  $("resultado").innerHTML = html;
+  $("resultado").hidden = false;
+  $("abrirAnim").addEventListener("click", abrirAnimacao);
+  segmentado("qual", v => { qualAnim = v; });
+}
+let qualAnim = "curta";
+
+let espera;
+$("alfa").addEventListener("input", () => {
+  $("alfaTxt").textContent = fmt(Number($("alfa").value), Number($("alfa").value) % 1 ? 1 : 0);
+  $("alfaDica").textContent = Number($("alfa").value) === 0
+    ? "(só a distância conta)"
+    : `(cada rua pesa até ${fmt(1 + Number($("alfa").value), 1).replace(",0", "")}× o seu comprimento)`;
+  clearTimeout(espera);
+  espera = setTimeout(calcular, 150);
+});
+$("mostrarRisco").addEventListener("change", carregarRisco);
+$("limpar").addEventListener("click", limpar);
+
+// ---------- animação: Dijkstra × A*, lado a lado ----------
+let anim = null, totalNos = 1;
+
+function criarMiniMapas() {
+  const opcoes = { preferCanvas: true, zoomControl: false, attributionControl: false };
+  const fundo = () => L.tileLayer(esri("Canvas/World_Dark_Gray_Base"), { maxZoom: 16 });
+  const dij = L.map("mapaDij", opcoes).addLayer(fundo());
+  const a = L.map("mapaA", opcoes).addLayer(fundo());
+  L.control.zoom({ position: "bottomright" }).addTo(a);
+  let sinc = false;
+  const ligar = (de, para) => de.on("move", () => {
+    if (sinc) return;
+    sinc = true;
+    para.setView(de.getCenter(), de.getZoom(), { animate: false });
+    sinc = false;
+  });
+  ligar(dij, a);
+  ligar(a, dij);
+  if (areaGeo) for (const m of [dij, a])
+    L.geoJSON(areaGeo, { interactive: false, style: { color: "#8A919C", weight: 1, opacity: 0.6, dashArray: "2 5", fill: false } }).addTo(m);
+  return { dij, a };
+}
+
+async function abrirAnimacao() {
+  if (!origem || !destino) return;
+  const alfa = qualAnim === "curta" ? 0 : $("alfa").value;
+  const o = origem.getLatLng(), d = destino.getLatLng();
+  $("abrirAnim").textContent = "Preparando…";
+  try {
+    const dados = await api(`/api/busca?olat=${o.lat}&olon=${o.lng}&dlat=${d.lat}&dlon=${d.lng}&alfa=${alfa}&raio=${raioAtual()}`);
+    totalNos = dados.total_nos;
+    $("animTitulo").textContent = qualAnim === "curta"
+      ? "Como cada algoritmo procura a rota mais curta"
+      : "Como cada algoritmo procura a rota mais segura";
+    $("anim").classList.add("aberto");
+    if (!anim) anim = { mapas: criarMiniMapas() };
+    anim.dados = dados;
+    for (const m of Object.values(anim.mapas)) m.invalidateSize();
+    anim.mapas.dij.fitBounds(L.latLngBounds([o, d]).pad(0.2));
+    iniciarAnimacao();
+    $("fecharAnim").focus();
+  } catch (err) {
+    instrucao(err.message, true);
+  } finally {
+    $("abrirAnim").textContent = "Ver a busca acontecer";
+  }
+}
+
+function iniciarAnimacao() {
+  cancelAnimationFrame(anim.quadro);
+  const lados = [
+    { chave: "dijkstra", mapa: anim.mapas.dij, cor: C.amarela, cont: $("contDij"), barra: $("barraDij") },
+    { chave: "astar", mapa: anim.mapas.a, cor: C.jade, cont: $("contA"), barra: $("barraA") },
+  ];
+  const nDij = anim.dados.dijkstra.arvore.length;
+  // as camadas ficam guardadas em `anim` (que persiste entre execuções);
+  // `lados` é recriado a cada chamada, então guardar nele perdia a referência
+  anim.camadas = anim.camadas || {};
+  for (const l of lados) {
+    if (anim.camadas[l.chave]) l.mapa.removeLayer(anim.camadas[l.chave]);
+    l.camada = anim.camadas[l.chave] = L.layerGroup().addTo(l.mapa);
+    l.arvore = anim.dados[l.chave].arvore;
+    l.i = 0;
+    l.fim = false;
+    l.barra.style.width = "0";
+    for (const [p, cor] of [[origem.getLatLng(), C.verde], [destino.getLatLng(), "#fff"]])
+      L.circleMarker(p, { radius: 7, color: "#fff", weight: 3, fillColor: cor, fillOpacity: 1 }).addTo(l.camada);
+  }
+  $("veredito").textContent = "";
+
+  const passo = () => {
+    const porQuadro = Number(velocidadeAtual());
+    for (const l of lados) {
+      if (l.fim) continue;
+      const novos = [];
+      const ate = Math.min(l.i + porQuadro, l.arvore.length);
+      for (; l.i < ate; l.i++) {
+        const t = l.arvore[l.i];
+        if (t.length === 4) novos.push([[t[0], t[1]], [t[2], t[3]]]);
+      }
+      if (novos.length) L.polyline(novos, { color: l.cor, weight: 1.6, opacity: 0.9, interactive: false }).addTo(l.camada);
+      l.cont.innerHTML = `${fmt(l.i)}<small>esquinas, ${fmt(100 * l.i / totalNos)}% do Centro</small>`;
+      l.barra.style.width = `${100 * l.i / nDij}%`;
+      if (l.i >= l.arvore.length) {
+        l.fim = true;
+        L.polyline(anim.dados[l.chave].caminho, { color: "#fff", weight: 5, opacity: 1 }).addTo(l.camada);
+      }
+    }
+    if (lados.every(l => l.fim)) {
+      const [dj, a] = lados.map(l => l.arvore.length);
+      $("veredito").innerHTML = `Os dois chegam à mesma rota. O A* examinou <b>${fmt(a)}</b> esquinas e o Dijkstra <b>${fmt(dj)}</b>, ${fmt(dj / a, 1)}× mais. A estimativa em linha reta até o destino faz o A* explorar primeiro o lado certo da cidade.`;
+      return;
+    }
+    anim.quadro = requestAnimationFrame(passo);
+  };
+  anim.quadro = requestAnimationFrame(passo);
+}
+
+$("repetir").addEventListener("click", () => anim && anim.dados && iniciarAnimacao());
+$("fecharAnim").addEventListener("click", () => {
+  cancelAnimationFrame(anim.quadro);
+  $("anim").classList.remove("aberto");
+  if ($("abrirAnim")) $("abrirAnim").focus();
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape" && $("anim").classList.contains("aberto")) $("fecharAnim").click(); });
+
+// ---------- início ----------
+(async () => {
+  try {
+    const info = await api("/api/info");
+    const [[a, b], [c, d]] = info.limites;
+    if (info.area) desenharArea(info.area);
+    // enquadra o Centro na parte do mapa que o painel não cobre
+    const celular = window.innerWidth <= 720;
+    mapa.fitBounds([[a, b], [c, d]], celular
+      ? { paddingBottomRight: [0, $("painel").offsetHeight] }
+      : { paddingTopLeft: [400, 0] });
+    $("fonte").textContent = `Caminhos a pé que desviam das ruas com mais furtos e roubos de celular: ${fmt(info.ocorrencias)} registros de 2025 nos 8 distritos do Centro.`;
+    await carregarRisco();
+    // link direto: ?o=lat,lon&d=lat,lon (útil na apresentação)
+    const q = new URLSearchParams(location.search);
+    const ponto = s => s && s.split(",").map(Number);
+    const po = ponto(q.get("o")), pd = ponto(q.get("d"));
+    if (po && pd) {
+      origem = marcador(L.latLng(po), "origem");
+      destino = marcador(L.latLng(pd), "destino");
+      $("limpar").disabled = false;
+      await calcular();
+      const qa = q.get("anim");
+      if (qa === "curta" || qa === "segura") { qualAnim = qa; abrirAnimacao(); }
+    }
+  } catch (err) {
+    instrucao("Não foi possível falar com o servidor. Confira se ele está rodando: python src/servidor.py", true);
+  }
+})();
+</script>
+</body>
+</html>

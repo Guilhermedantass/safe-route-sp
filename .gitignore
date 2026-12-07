@@ -1,0 +1,11 @@
+# Ambiente virtual e caches
+.venv/
+__pycache__/
+*.pyc
+cache/
+
+# Planilha bruta da SSP (108 MB, acima do limite do GitHub; ver README para baixar)
+data/ssp/
+
+# Gerado por src/main.py
+mapa.html
