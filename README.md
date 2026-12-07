@@ -4,7 +4,8 @@ Trabalho de Estrutura de Dados 2 (grafos). Ruas do OpenStreetMap viram um grafo;
 furtos e roubos de celular registrados pela SSP-SP viram o risco de cada trecho;
 Dijkstra e A* (implementados à mão) encontram a rota mais curta e a mais segura.
 
-**Mapa online:** https://guilhermedantass.github.io/safe-route-sp/ (Praça da Sé → Praça da República, gerado por `src/main.py` e copiado para `docs/index.html`)
+**Página online:** https://guilhermedantass.github.io/safe-route-sp/ (a mesma página interativa do `servidor.py`, rodando o Python no navegador)  
+**Mapa estático:** https://guilhermedantass.github.io/safe-route-sp/mapa.html (Praça da Sé → Praça da República, gerado por `src/main.py`)
 
 ## Instalação (uma vez)
 
@@ -45,6 +46,21 @@ Links diretos (bons para a apresentação):
 - `http://localhost:8000/?o=-23.5265,-46.6420&d=-23.5690,-46.6200`: abre com a rota Bom Retiro → Cambuci calculada
 - acrescente `&anim=curta` ou `&anim=segura` para abrir direto na animação
 
+## Publicar no GitHub Pages
+
+O GitHub Pages só serve arquivos, então a página online não usa o `servidor.py`:
+o [Pyodide](https://pyodide.org) roda no navegador os mesmos `algoritmos.py`,
+`risco.py` e `servidor.py`, e o grafo e as ocorrências vão em JSON. Depois de
+mudar o código ou os dados:
+
+```bash
+.venv/bin/python src/exportar_web.py   # regenera docs/ (página, py/, grafo.json, ocorrencias.json)
+.venv/bin/python src/main.py && cp mapa.html docs/mapa.html   # se quiser atualizar o mapa estático
+git add docs src web && git commit -m "Atualiza página" && git push
+```
+
+A planilha da SSP não é necessária para isso: só `preparar_dados.py` a lê.
+
 ## Rodar pelo terminal
 
 ```bash
@@ -75,6 +91,7 @@ Origem e destino (Praça da Sé → Praça da República) ficam em `src/main.py`
 - `src/baixar_grafo.py` — baixa as ruas e o contorno dos distritos (`--so-area`: só o contorno)
 - `src/main.py` — compara as rotas e gera `mapa.html`
 - `src/servidor.py` + `web/index.html` — página interativa (Leaflet)
+- `src/exportar_web.py` — gera a versão do GitHub Pages em `docs/`
 
 ## Limitações dos dados
 

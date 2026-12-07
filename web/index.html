@@ -299,7 +299,72 @@ function instrucao(txt, erro = false) {
   $("instrucao").className = erro ? "erro" : "";
 }
 
+// ESTATICO: versão do GitHub Pages (gerada por src/exportar_web.py). Sem servidor,
+// o mesmo Python de src/ roda no navegador com o Pyodide e responde às rotas /api/*.
+const ESTATICO = false;
+let pyApi = null;
+
+async function iniciarPython() {
+  instrucao("Carregando o Python no navegador (só na primeira vez, alguns segundos)…");
+  await new Promise((ok, falha) => {
+    const s = document.createElement("script");
+    s.src = "https://cdn.jsdelivr.net/pyodide/v0.29.0/full/pyodide.js";
+    s.onload = ok; s.onerror = falha;
+    document.head.appendChild(s);
+  });
+  const py = await loadPyodide();
+  const texto = async arq => (await fetch(arq)).text();
+  py.FS.mkdirTree("/app");
+  for (const m of ["algoritmos.py", "grafo.py", "risco.py", "main.py", "servidor.py"])
+    py.FS.writeFile(`/app/${m}`, await texto(`py/${m}`));
+  py.globals.set("GRAFO_JSON", await texto("grafo.json"));
+  py.globals.set("PONTOS_JSON", await texto("ocorrencias.json"));
+  py.globals.set("AREA_JSON", await texto("area.geojson"));
+  pyApi = py.runPython(`
+import json, sys, types
+sys.path.insert(0, "/app")
+# osmnx, pandas e folium só servem para ler os arquivos originais e gerar mapa.html;
+# aqui os dados já chegam em JSON, então bastam módulos vazios para os imports
+for nome in ("osmnx", "pandas", "folium"):
+    sys.modules[nome] = types.ModuleType(nome)
+from grafo import Grafo
+from servidor import Estado, Handler
+
+dados = json.loads(GRAFO_JSON)
+g = Grafo()
+for i, (lat, lon) in enumerate(dados["coord"]):
+    g.add_no(i, lat, lon)
+for u, v, comp in dados["arestas"]:
+    g.add_aresta(u, v, comp)
+estado = Estado.__new__(Estado)
+estado.g, estado.pontos, estado.area = g, [tuple(p) for p in json.loads(PONTOS_JSON)], json.loads(AREA_JSON)
+estado.raio = None
+estado.usar_raio(100)
+
+class Requisicao(Handler):
+    """Handler do servidor.py sem socket: guarda a resposta em vez de enviá-la."""
+    estado = estado
+    def __init__(self, caminho):
+        self.path = caminho
+    def _json(self, codigo, dados):
+        self.resposta = json.dumps([codigo, dados])
+
+def api(caminho):
+    r = Requisicao(caminho)
+    r.do_GET()
+    return r.resposta
+api
+`);
+  instrucao("Clique no mapa para marcar a origem.");
+}
+
 async function api(caminho) {
+  if (ESTATICO) {
+    if (!pyApi) await iniciarPython();
+    const [codigo, dados] = JSON.parse(pyApi(caminho));
+    if (codigo !== 200) throw new Error(dados.erro || "Erro no cálculo.");
+    return dados;
+  }
   const resp = await fetch(caminho);
   const dados = await resp.json();
   if (!resp.ok) throw new Error(dados.erro || "O servidor não conseguiu responder.");
@@ -622,7 +687,10 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && $("anim").
       if (qa === "curta" || qa === "segura") { qualAnim = qa; abrirAnimacao(); }
     }
   } catch (err) {
-    instrucao("Não foi possível falar com o servidor. Confira se ele está rodando: python src/servidor.py", true);
+    console.error(err);
+    instrucao(ESTATICO
+      ? "Não foi possível carregar o Python no navegador. Recarregue a página."
+      : "Não foi possível falar com o servidor. Confira se ele está rodando: python src/servidor.py", true);
   }
 })();
 </script>
