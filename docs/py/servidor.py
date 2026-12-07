@@ -5,13 +5,14 @@ Uso:
   python src/servidor.py --porta 8080
 
 Os cálculos usam exatamente o mesmo grafo e os mesmos algoritmos de main.py.
-Servidor de uma thread só: o risco do grafo é recalculado quando o raio muda,
+Servidor de uma thread só: o risco do grafo é trocado quando o raio muda,
 e assim nunca há duas requisições mexendo nele ao mesmo tempo.
 """
 import argparse
 import json
 import os
 import time
+from collections import defaultdict
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -23,47 +24,93 @@ from risco import aplicar_risco, ler_ocorrencias
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PAGINA = os.path.join(RAIZ, "web", "index.html")
 DISTANCIA_MAXIMA = 300  # m: clique mais longe que isso de qualquer rua do grafo é recusado
+CELULA = 0.005  # graus (~500 m): lado da célula da grade de esquinas
 
 
 class Estado:
     def __init__(self):
-        self.g, _ = carregar_osm(os.path.join(RAIZ, "data", "centro_sp.graphml"))
-        self.pontos = ler_ocorrencias(os.path.join(RAIZ, "data", "ocorrencias_centro.csv"))
+        g, _ = carregar_osm(os.path.join(RAIZ, "data", "sp.graphml"))
+        pontos = ler_ocorrencias(os.path.join(RAIZ, "data", "ocorrencias_sp.csv"))
+        area = None  # contorno do município (gerado por baixar_grafo.py)
         caminho_area = os.path.join(RAIZ, "data", "area.geojson")
-        self.area = None  # contorno dos distritos (gerado por baixar_grafo.py)
         if os.path.exists(caminho_area):
             with open(caminho_area, encoding="utf-8") as f:
-                self.area = json.load(f)
+                area = json.load(f)
+        self.preparar(g, pontos, area)
+
+    def preparar(self, g, pontos, area):
+        """Separado do __init__ para a versão do navegador (Pyodide), que monta o
+        grafo a partir de JSON em vez de ler o .graphml."""
+        self.g, self.pontos, self.area = g, pontos, area
+        # grade de esquinas para achar a mais próxima de um clique sem olhar as ~500 mil
+        self.grade = defaultdict(list)
+        for no, (lat, lon) in g.coord.items():
+            self.grade[(int(lat // CELULA), int(lon // CELULA))].append(no)
+        self.riscos = {}  # raio -> risco de cada aresta, na ordem de g.arestas()
+        self.perigosos = {}  # raio -> trechos da metade mais perigosa
         self.raio = None
         self.usar_raio(100)
 
     def usar_raio(self, raio):
-        if raio != self.raio:
+        """Calcula o risco uma vez por raio e guarda; trocar de raio depois é só copiar."""
+        if raio == self.raio:
+            return
+        if raio in self.riscos:
+            for (_, aresta), r in zip(self.g.arestas(), self.riscos[raio]):
+                aresta[2] = r
+        else:
             aplicar_risco(self.g, self.pontos, raio=raio)
-            self.raio = raio
+            self.riscos[raio] = [aresta[2] for _, aresta in self.g.arestas()]
+            self.perigosos[raio] = self._trechos_perigosos()
+        self.raio = raio
 
     def limites(self):
         lats = [c[0] for c in self.g.coord.values()]
         lons = [c[1] for c in self.g.coord.values()]
         return [[min(lats), min(lons)], [max(lats), max(lons)]]
 
-    def trechos_perigosos(self):
-        """Trechos da metade mais perigosa, para desenhar a camada de risco."""
+    def _trechos_perigosos(self):
+        """Trechos da metade mais perigosa (cada rua uma vez, não nos dois sentidos)."""
         g = self.g
         vistos, saida = set(), []
         for u, (v, _, r) in g.arestas():
             if r >= 0.5 and (v, u) not in vistos:
                 vistos.add((u, v))
-                saida.append([*g.coord[u], *g.coord[v], round(r, 3)])
+                (la1, lo1), (la2, lo2) = g.coord[u], g.coord[v]
+                saida.append((la1, lo1, la2, lo2, r))
         return saida
+
+    def trechos_perigosos(self, minimo=0.5, caixa=None):
+        """Trechos com risco >= minimo dentro da caixa (lat_s, lon_o, lat_n, lon_l) da tela.
+        A cidade inteira tem centenas de milhares; o mapa só desenha o que aparece."""
+        saida = []
+        for la1, lo1, la2, lo2, r in self.perigosos[self.raio]:
+            if r < minimo:
+                continue
+            if caixa and not (caixa[0] <= la1 <= caixa[2] and caixa[1] <= lo1 <= caixa[3]):
+                continue
+            saida.append([round(la1, 5), round(lo1, 5), round(la2, 5), round(lo2, 5), round(r, 2)])
+        return saida
+
+    def no_mais_proximo(self, lat, lon):
+        """Esquina mais próxima olhando só a célula do ponto e as 8 vizinhas.
+        Como a célula (~500 m) é maior que DISTANCIA_MAXIMA, qualquer esquina
+        aceitável está nessas 9 células."""
+        ci, cj = int(lat // CELULA), int(lon // CELULA)
+        candidatos = [no for i in (ci - 1, ci, ci + 1) for j in (cj - 1, cj, cj + 1)
+                      for no in self.grade.get((i, j), ())]
+        if not candidatos:  # longe de tudo: busca completa (o ponto será recusado em _nos)
+            return no_mais_proximo(self.g, lat, lon)
+        coord = self.g.coord
+        return min(candidatos, key=lambda n: (coord[n][0] - lat) ** 2 + (coord[n][1] - lon) ** 2)
 
     def _nos(self, origem, destino):
         """Esquinas do grafo mais próximas dos pontos clicados (com validação)."""
         g = self.g
-        o, d = no_mais_proximo(g, *origem), no_mais_proximo(g, *destino)
+        o, d = self.no_mais_proximo(*origem), self.no_mais_proximo(*destino)
         for nome, ponto, no in (("Origem", origem, o), ("Destino", destino, d)):
             if haversine(ponto, g.coord[no]) > DISTANCIA_MAXIMA:
-                raise ValueError(f"{nome} fora da área: clique dentro do contorno dos distritos.")
+                raise ValueError(f"{nome} longe demais de uma rua a pé: escolha um ponto dentro da cidade de São Paulo.")
         if o == d:
             raise ValueError("Origem e destino caíram na mesma esquina.")
         return o, d
@@ -73,7 +120,7 @@ class Estado:
         Cada item é [lat_pai, lon_pai, lat, lon] (a origem aparece como [lat, lon])."""
         g = self.g
         o, d = self._nos(origem, destino)
-        arred = lambda c: [round(c[0], 6), round(c[1], 6)]
+        arred = lambda c: [round(c[0], 5), round(c[1], 5)]
         resultado = {}
         for nome, alg in (("dijkstra", dijkstra), ("astar", a_estrela)):
             caminho, visitados = alg(g, o, d, alfa)
@@ -141,7 +188,8 @@ class Handler(BaseHTTPRequestHandler):
                                  "ocorrencias": len(e.pontos), "nos": len(e.g)})
             elif url.path == "/api/risco":
                 e.usar_raio(float(q.get("raio", 100)))
-                self._json(200, e.trechos_perigosos())
+                caixa = [float(x) for x in q["caixa"].split(",")] if "caixa" in q else None
+                self._json(200, e.trechos_perigosos(float(q.get("minimo", 0.5)), caixa))
             elif url.path == "/api/rota":
                 e.usar_raio(float(q.get("raio", 100)))
                 origem = (float(q["olat"]), float(q["olon"]))

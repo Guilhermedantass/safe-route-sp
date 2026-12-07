@@ -9,3 +9,6 @@ data/ssp/
 
 # Gerado por src/main.py
 mapa.html
+
+# Grafos do OSMnx: o da cidade tem ~280 MB (acima do limite do GitHub); gere com src/baixar_grafo.py
+data/*.graphml

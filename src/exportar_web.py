@@ -4,9 +4,9 @@ Uso:
   python src/exportar_web.py
 
 O GitHub Pages só serve arquivos, sem rodar servidor.py. Por isso a página
-roda o mesmo Python no navegador com o Pyodide: algoritmos.py, risco.py,
-grafo.py, main.py e servidor.py vão para docs/py/ sem alteração, e o grafo
-e as ocorrências vão em JSON (o navegador não tem osmnx nem pandas).
+roda o mesmo Python no navegador com o Pyodide (web/worker.js): algoritmos.py,
+risco.py, grafo.py, main.py e servidor.py vão para docs/py/ sem alteração, e o
+grafo e as ocorrências vão em JSON (o navegador não tem osmnx nem pandas).
 """
 import json
 import os
@@ -23,14 +23,24 @@ MODULOS = ["algoritmos.py", "grafo.py", "risco.py", "main.py", "servidor.py"]
 def main():
     os.makedirs(os.path.join(DOCS, "py"), exist_ok=True)
 
-    g, _ = carregar_osm(os.path.join(RAIZ, "data", "centro_sp.graphml"))
+    g, _ = carregar_osm(os.path.join(RAIZ, "data", "sp.graphml"))
     nos = list(g.coord)
     indice = {no: i for i, no in enumerate(nos)}
+    # rua de mão dupla (mesmo comprimento nos dois sentidos) vai uma vez só: o arquivo cai quase pela metade
+    comp = {(u, a[0]): round(a[1], 1) for u, a in g.arestas()}
+    mao_dupla, mao_unica = [], []
+    for (u, v), c in comp.items():
+        if comp.get((v, u)) == c:
+            if indice[u] < indice[v]:
+                mao_dupla.append([indice[u], indice[v], c])
+        else:
+            mao_unica.append([indice[u], indice[v], c])
     grafo = {
-        "coord": [[round(lat, 7), round(lon, 7)] for lat, lon in (g.coord[n] for n in nos)],
-        "arestas": [[indice[u], indice[a[0]], round(a[1], 2)] for u, a in g.arestas()],
+        "coord": [[round(lat, 6), round(lon, 6)] for lat, lon in (g.coord[n] for n in nos)],
+        "mao_dupla": mao_dupla,
+        "mao_unica": mao_unica,
     }
-    pontos = ler_ocorrencias(os.path.join(RAIZ, "data", "ocorrencias_centro.csv"))
+    pontos = ler_ocorrencias(os.path.join(RAIZ, "data", "ocorrencias_sp.csv"))
     with open(os.path.join(DOCS, "grafo.json"), "w") as f:
         json.dump(grafo, f, separators=(",", ":"))
     with open(os.path.join(DOCS, "ocorrencias.json"), "w") as f:
@@ -39,6 +49,7 @@ def main():
 
     for m in MODULOS:
         shutil.copy(os.path.join(RAIZ, "src", m), os.path.join(DOCS, "py", m))
+    shutil.copy(os.path.join(RAIZ, "web", "worker.js"), os.path.join(DOCS, "worker.js"))
 
     with open(os.path.join(RAIZ, "web", "index.html"), encoding="utf-8") as f:
         pagina = f.read()
@@ -47,7 +58,8 @@ def main():
     with open(os.path.join(DOCS, "index.html"), "w", encoding="utf-8") as f:
         f.write(pagina.replace(marca, "const ESTATICO = true;"))
 
-    print(f"{len(nos)} nós, {len(grafo['arestas'])} arestas, {len(pontos)} ocorrências -> {DOCS}")
+    arestas = 2 * len(mao_dupla) + len(mao_unica)
+    print(f"{len(nos)} nós, {arestas} arestas ({len(mao_unica)} de mão única), {len(pontos)} ocorrências -> {DOCS}")
 
 
 if __name__ == "__main__":

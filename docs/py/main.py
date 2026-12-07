@@ -1,7 +1,7 @@
-"""Rota mais curta x rota mais segura no Centro de SP.
+"""Rota mais curta x rota mais segura em São Paulo (capital).
 
 Uso:
-  python src/main.py                 # dados reais da SSP (data/ocorrencias_centro.csv)
+  python src/main.py                 # dados reais da SSP (data/ocorrencias_sp.csv)
   python src/main.py --alfa 10       # prioriza mais a segurança
   python src/main.py --demo          # ocorrências fictícias, só para testar o código
 """
@@ -51,8 +51,14 @@ def gerar_mapa(g, rota_curta, rota_segura, saida):
                      attr="Tiles &copy; Esri &mdash; Esri, HERE, Garmin, OpenStreetMap contributors").add_to(m)
     folium.TileLayer(esri.format("Canvas/World_Light_Gray_Base"), name="Cinza (destaca o risco)",
                      attr="Tiles &copy; Esri &mdash; Esri, HERE, Garmin").add_to(m)
+    # só os trechos da metade mais perigosa, e só em volta das rotas (a cidade inteira não cabe num HTML)
+    pontos = [g.coord[n] for n in rota_curta + rota_segura]
+    margem = 0.01  # graus, ~1 km
+    lat_min, lat_max = min(p[0] for p in pontos) - margem, max(p[0] for p in pontos) + margem
+    lon_min, lon_max = min(p[1] for p in pontos) - margem, max(p[1] for p in pontos) + margem
+    perto = lambda c: lat_min <= c[0] <= lat_max and lon_min <= c[1] <= lon_max
     for u, (v, _, r) in g.arestas():
-        if r >= 0.5:  # desenha só os trechos da metade mais perigosa
+        if r >= 0.5 and perto(g.coord[u]):
             folium.PolyLine([g.coord[u], g.coord[v]], color=cor_risco(r), weight=2, opacity=0.6).add_to(m)
     folium.PolyLine([g.coord[n] for n in rota_curta], color="#1565c0", weight=6,
                     tooltip="Mais curta").add_to(m)
@@ -66,7 +72,7 @@ def gerar_mapa(g, rota_curta, rota_segura, saida):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--ocorrencias", default=os.path.join(RAIZ, "data", "ocorrencias_centro.csv"),
+    p.add_argument("--ocorrencias", default=os.path.join(RAIZ, "data", "ocorrencias_sp.csv"),
                    help="CSV gerado por preparar_dados.py")
     p.add_argument("--demo", action="store_true", help="usar ocorrências FICTÍCIAS (teste)")
     p.add_argument("--alfa", type=float, default=5.0, help="peso da segurança (0 = só distância)")
@@ -77,7 +83,7 @@ def main():
         p.error(f"{args.ocorrencias} não existe. Rode antes: "
                 "python src/preparar_dados.py data/ssp/CelularesSubtraidos_2025.xlsx")
 
-    g, G_osm = carregar_osm(os.path.join(RAIZ, "data", "centro_sp.graphml"))
+    g, G_osm = carregar_osm(os.path.join(RAIZ, "data", "sp.graphml"))
     print(f"Grafo: {len(g)} nós, {sum(len(a) for a in g.adj.values())} arestas")
 
     if args.demo:

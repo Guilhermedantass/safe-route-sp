@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<title>Rota segura no Centro de SP</title>
+<title>Rota segura em São Paulo</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -56,6 +56,21 @@
     margin: 0 0 22px; padding: 12px 14px; border-radius: 10px;
     background: #fff; border-left: 4px solid var(--verde); font-weight: 500;
   }
+  /* campos de endereço */
+  .enderecos { margin: 0 0 14px; display: grid; gap: 8px; }
+  .campo { position: relative; display: grid; grid-template-columns: 62px 1fr; align-items: center;
+           background: #fff; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--linha); }
+  .campo:focus-within { box-shadow: inset 0 0 0 2px var(--azul); }
+  .campo label { display: flex; align-items: center; gap: 6px; padding-left: 12px; font-size: 12px; font-weight: 650; color: var(--asfalto-2); }
+  .campo label::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--cor); flex: none; }
+  .campo input { border: 0; background: transparent; padding: 11px 12px 11px 2px; min-width: 0; outline: none; font-size: 14px; }
+  .sugestoes { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; right: 0; margin: 0; padding: 4px;
+               list-style: none; background: #fff; border-radius: 10px; box-shadow: 0 8px 24px rgba(35,39,47,.22); }
+  .sugestoes li { padding: 8px 10px; border-radius: 7px; cursor: pointer; line-height: 1.3; }
+  .sugestoes li small { display: block; font-size: 12px; color: var(--asfalto-2); }
+  .sugestoes li[aria-selected=true], .sugestoes li:hover { background: var(--concreto); }
+  .sugestoes li.vazio { cursor: default; color: var(--asfalto-2); background: none; }
+
   #instrucao.erro { border-left-color: var(--erro); color: var(--erro); background: #FEF3F2; }
 
   h2 { font-size: 13px; font-weight: 650; margin: 0 0 8px; color: var(--asfalto); }
@@ -189,14 +204,29 @@
 </style>
 </head>
 <body>
-<div id="mapa" aria-label="Mapa do Centro de São Paulo"></div>
+<div id="mapa" aria-label="Mapa da cidade de São Paulo"></div>
 
 <aside id="painel">
   <div class="rolagem">
-    <h1>Rota segura<br>no Centro</h1>
+    <h1>Rota segura<br>em São Paulo</h1>
     <p class="sub" id="fonte">Caminhos a pé que desviam das ruas com mais furtos e roubos de celular registrados em 2025.</p>
 
-    <p id="instrucao" role="status">Clique no mapa para marcar a origem.</p>
+    <div class="enderecos">
+      <div class="campo" style="--cor: var(--verde)">
+        <label for="buscaOrigem">De</label>
+        <input id="buscaOrigem" type="search" placeholder="Endereço, lugar ou clique no mapa" autocomplete="off"
+               role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sugOrigem">
+        <ul class="sugestoes" id="sugOrigem" role="listbox" hidden></ul>
+      </div>
+      <div class="campo" style="--cor: var(--asfalto)">
+        <label for="buscaDestino">Para</label>
+        <input id="buscaDestino" type="search" placeholder="Endereço, lugar ou clique no mapa" autocomplete="off"
+               role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sugDestino">
+        <ul class="sugestoes" id="sugDestino" role="listbox" hidden></ul>
+      </div>
+    </div>
+
+    <p id="instrucao" role="status">Digite os endereços ou clique no mapa para marcar a origem.</p>
 
     <section id="resultado" hidden aria-live="polite"></section>
 
@@ -221,10 +251,11 @@
         <input type="checkbox" id="mostrarRisco" checked><span class="trilho"></span>
       </label>
       <div class="escala">
-        <span><i style="background:var(--amarela)"></i>pior que 50% do Centro</span>
+        <span><i style="background:var(--amarela)"></i>pior que 50% da cidade</span>
         <span><i style="background:var(--laranja)"></i>75%</span>
         <span><i style="background:var(--vermelha)"></i>90%</span>
       </div>
+      <p class="nota" id="notaRisco"></p>
     </div>
 
     <div class="bloco">
@@ -300,70 +331,57 @@ function instrucao(txt, erro = false) {
 }
 
 // ESTATICO: versão do GitHub Pages (gerada por src/exportar_web.py). Sem servidor,
-// o mesmo Python de src/ roda no navegador com o Pyodide e responde às rotas /api/*.
+// o mesmo Python de src/ roda no navegador (worker.js, com o Pyodide) e responde às rotas /api/*.
 const ESTATICO = true;
-let pyApi = null;
 
-async function iniciarPython() {
-  instrucao("Carregando o Python no navegador (só na primeira vez, alguns segundos)…");
-  await new Promise((ok, falha) => {
-    const s = document.createElement("script");
-    s.src = "https://cdn.jsdelivr.net/pyodide/v0.29.0/full/pyodide.js";
-    s.onload = ok; s.onerror = falha;
-    document.head.appendChild(s);
-  });
-  const py = await loadPyodide();
-  const texto = async arq => (await fetch(arq)).text();
-  py.FS.mkdirTree("/app");
-  for (const m of ["algoritmos.py", "grafo.py", "risco.py", "main.py", "servidor.py"])
-    py.FS.writeFile(`/app/${m}`, await texto(`py/${m}`));
-  py.globals.set("GRAFO_JSON", await texto("grafo.json"));
-  py.globals.set("PONTOS_JSON", await texto("ocorrencias.json"));
-  py.globals.set("AREA_JSON", await texto("area.geojson"));
-  pyApi = py.runPython(`
-import json, sys, types
-sys.path.insert(0, "/app")
-# osmnx, pandas e folium só servem para ler os arquivos originais e gerar mapa.html;
-# aqui os dados já chegam em JSON, então bastam módulos vazios para os imports
-for nome in ("osmnx", "pandas", "folium"):
-    sys.modules[nome] = types.ModuleType(nome)
-from grafo import Grafo
-from servidor import Estado, Handler
-
-dados = json.loads(GRAFO_JSON)
-g = Grafo()
-for i, (lat, lon) in enumerate(dados["coord"]):
-    g.add_no(i, lat, lon)
-for u, v, comp in dados["arestas"]:
-    g.add_aresta(u, v, comp)
-estado = Estado.__new__(Estado)
-estado.g, estado.pontos, estado.area = g, [tuple(p) for p in json.loads(PONTOS_JSON)], json.loads(AREA_JSON)
-estado.raio = None
-estado.usar_raio(100)
-
-class Requisicao(Handler):
-    """Handler do servidor.py sem socket: guarda a resposta em vez de enviá-la."""
-    estado = estado
-    def __init__(self, caminho):
-        self.path = caminho
-    def _json(self, codigo, dados):
-        self.resposta = json.dumps([codigo, dados])
-
-def api(caminho):
-    r = Requisicao(caminho)
-    r.do_GET()
-    return r.resposta
-api
-`);
-  instrucao("Clique no mapa para marcar a origem.");
+// O worker atende um pedido por vez. Se chega um pedido novo do mesmo tipo
+// (ex.: o α mudou de novo) antes do anterior começar, o anterior é descartado.
+const fila = new Map();
+let worker = null, emAndamento = null;
+function proximoPedido() {
+  if (emAndamento || !fila.size) return;
+  const [chave, pedido] = fila.entries().next().value;
+  fila.delete(chave);
+  emAndamento = pedido;
+  worker.postMessage(pedido.caminho);
+}
+function iniciarWorker() {
+  worker = new Worker("worker.js");
+  worker.onmessage = e => {
+    if (e.data.progresso) { instrucao(e.data.progresso); return; }
+    const p = emAndamento;
+    emAndamento = null;
+    if (e.data.falha) p.falha(new Error("Erro no Python: " + e.data.falha));
+    else {
+      const [codigo, dados] = JSON.parse(e.data.resposta);
+      codigo === 200 ? p.ok(dados) : p.falha(new Error(dados.erro || "Erro no cálculo."));
+    }
+    proximoPedido();
+  };
+  worker.onerror = e => instrucao("Não foi possível carregar o Python no navegador. Recarregue a página.", true);
 }
 
+// "calculando…" fica visível enquanto houver qualquer pedido em aberto
+let abertos = 0;
 async function api(caminho) {
+  $("carregando").style.visibility = "visible";
+  abertos++;
+  try {
+    return await pedirApi(caminho);
+  } finally {
+    if (--abertos === 0) $("carregando").style.visibility = "hidden";
+  }
+}
+async function pedirApi(caminho) {
   if (ESTATICO) {
-    if (!pyApi) await iniciarPython();
-    const [codigo, dados] = JSON.parse(pyApi(caminho));
-    if (codigo !== 200) throw new Error(dados.erro || "Erro no cálculo.");
-    return dados;
+    if (!worker) iniciarWorker();
+    return new Promise((ok, falha) => {
+      const chave = caminho.split("?")[0];
+      const velho = fila.get(chave);
+      if (velho) velho.falha(Object.assign(new Error("substituído"), { substituido: true }));
+      fila.set(chave, { caminho, ok, falha });
+      proximoPedido();
+    });
   }
   const resp = await fetch(caminho);
   const dados = await resp.json();
@@ -388,14 +406,41 @@ segmentado("fundo", v => {
   for (const [k, camada] of Object.entries(fundos)) k === v ? camada.addTo(mapa) : mapa.removeLayer(camada);
 });
 
-async function carregarRisco() {
-  camadaRisco.clearLayers();
-  if (!$("mostrarRisco").checked) return;
-  const trechos = await api(`/api/risco?raio=${raioAtual()}`);
-  for (const [la1, lo1, la2, lo2, r] of trechos) {
-    L.polyline([[la1, lo1], [la2, lo2]], { color: corRisco(r), weight: r >= 0.9 ? 3 : 2, opacity: 0.8, interactive: false }).addTo(camadaRisco);
-  }
+// A cidade tem centenas de milhares de trechos perigosos: o mapa pede só os da área
+// visível e, afastado, só os piores. Tudo num canvas, uma linha por cor.
+const telaRisco = L.canvas({ padding: 0.3 });
+let pedidoRisco = 0;
+function minimoRisco() {
+  const z = mapa.getZoom();
+  return z >= 15 ? 0.5 : z >= 14 ? 0.75 : 0.9;
 }
+async function carregarRisco() {
+  const meu = ++pedidoRisco;
+  if (!$("mostrarRisco").checked) { camadaRisco.clearLayers(); $("notaRisco").textContent = ""; return; }
+  const b = mapa.getBounds().pad(0.3), minimo = minimoRisco();
+  let trechos;
+  try {
+    trechos = await api(`/api/risco?raio=${raioAtual()}&minimo=${minimo}&caixa=${b.getSouth()},${b.getWest()},${b.getNorth()},${b.getEast()}`);
+  } catch (err) {
+    if (err.substituido) return;
+    throw err;
+  }
+  if (meu !== pedidoRisco) return;
+  const porCor = new Map();
+  for (const [la1, lo1, la2, lo2, r] of trechos) {
+    const cor = corRisco(r);
+    if (!porCor.has(cor)) porCor.set(cor, []);
+    porCor.get(cor).push([[la1, lo1], [la2, lo2]]);
+  }
+  camadaRisco.clearLayers();
+  for (const [cor, linhas] of porCor)
+    L.polyline(linhas, { renderer: telaRisco, color: cor, weight: cor === C.vermelha ? 2.5 : 2, opacity: 0.8, interactive: false }).addTo(camadaRisco);
+  $("notaRisco").textContent = minimo > 0.5
+    ? `Com o mapa afastado, só aparecem as ruas piores que ${fmt(100 * minimo)}% da cidade. Aproxime para ver todas.`
+    : "";
+}
+let esperaMapa;
+mapa.on("moveend", () => { clearTimeout(esperaMapa); esperaMapa = setTimeout(carregarRisco, 200); });
 
 // marcadores no estilo de estação
 const estacao = (cor, interna) => L.divIcon({
@@ -406,9 +451,24 @@ const estacao = (cor, interna) => L.divIcon({
 function marcador(latlng, tipo) {
   const icone = tipo === "origem" ? estacao(C.verde, false) : estacao(C.asfalto, true);
   const m = L.marker(latlng, { icon: icone, draggable: true, title: tipo === "origem" ? "Origem" : "Destino", keyboard: true }).addTo(mapa);
-  m.on("dragend", calcular);
+  m.on("dragend", () => { nomearPonto(tipo, m.getLatLng()); calcular(); });
   return m;
 }
+
+// Coloca (ou move) a origem ou o destino. `nome` vem da busca de endereço;
+// num clique no mapa, o campo é preenchido com o endereço mais próximo.
+function definirPonto(tipo, latlng, nome) {
+  if (tipo === "origem") {
+    if (origem) origem.setLatLng(latlng); else origem = marcador(latlng, "origem");
+  } else {
+    if (destino) destino.setLatLng(latlng); else destino = marcador(latlng, "destino");
+  }
+  $("limpar").disabled = false;
+  if (nome) campoDe(tipo).value = nome; else nomearPonto(tipo, latlng);
+  if (origem && destino) calcular();
+  else instrucao(origem ? "Agora o destino: digite o endereço ou clique no mapa." : "Agora a origem: digite o endereço ou clique no mapa.");
+}
+const campoDe = tipo => $(tipo === "origem" ? "buscaOrigem" : "buscaDestino");
 
 // ---------- área válida (contorno real dos distritos) ----------
 let aneis = [], areaGeo = null;
@@ -423,7 +483,7 @@ function desenharArea(geojson) {
   L.geoJSON(geojson, {
     interactive: false,
     style: { color: C.asfalto, weight: 1.2, opacity: 0.5, dashArray: "2 5", fill: false },
-    onEachFeature: (f, camada) => L.tooltip({ permanent: true, direction: "center", className: "rotulo", interactive: false })
+    onEachFeature: (f, camada) => geojson.features.length > 1 && L.tooltip({ permanent: true, direction: "center", className: "rotulo", interactive: false })
       .setLatLng(camada.getBounds().getCenter()).setContent(f.properties.nome).addTo(mapa),
   }).addTo(mapa);
 }
@@ -441,18 +501,11 @@ function dentroDaArea(lat, lon) {
 
 mapa.on("click", e => {
   if (!dentroDaArea(e.latlng.lat, e.latlng.lng)) {
-    instrucao("Esse ponto fica fora da área estudada. Clique na parte clara do mapa, dentro dos 8 distritos.", true);
+    instrucao("Esse ponto fica fora da cidade de São Paulo. Clique na parte clara do mapa.", true);
     return;
   }
   if (origem && destino) limpar();
-  if (!origem) {
-    origem = marcador(e.latlng, "origem");
-    $("limpar").disabled = false;
-    instrucao("Agora clique no destino.");
-  } else {
-    destino = marcador(e.latlng, "destino");
-    calcular();
-  }
+  definirPonto(origem ? "destino" : "origem", e.latlng);
 });
 
 function limpar() {
@@ -462,8 +515,105 @@ function limpar() {
   $("resultado").hidden = true;
   $("resultado").innerHTML = "";
   $("limpar").disabled = true;
-  instrucao("Clique no mapa para marcar a origem.");
+  $("buscaOrigem").value = $("buscaDestino").value = "";
+  instrucao("Digite os endereços ou clique no mapa para marcar a origem.");
 }
+
+// ---------- busca de endereço ----------
+// Photon (photon.komoot.io): geocodificador gratuito feito sobre o OpenStreetMap,
+// o mesmo mapa de onde vêm as ruas do grafo. Só o texto digitado é enviado.
+const PHOTON = "https://photon.komoot.io";
+const CAIXA_SP = "-46.83,-24.01,-46.36,-23.35";
+function rotuloPhoton(p) {
+  const rua = p.street ? p.street + (p.housenumber ? ", " + p.housenumber : "") : "";
+  const titulo = p.name || rua || p.district || "Ponto sem nome";
+  const detalhe = [p.name && rua && p.name !== p.street ? rua : "", p.district || p.locality, p.postcode]
+    .filter(Boolean).join(" · ");
+  return { titulo, detalhe };
+}
+async function nomearPonto(tipo, latlng) {
+  const campo = campoDe(tipo);
+  campo.value = "";
+  campo.placeholder = "Procurando o endereço…";
+  try {
+    const r = await fetch(`${PHOTON}/reverse?lat=${latlng.lat}&lon=${latlng.lng}&limit=1&layer=house&layer=street`);
+    const f = (await r.json()).features[0];
+    const m = tipo === "origem" ? origem : destino;
+    if (f && m && m.getLatLng().equals(latlng)) {
+      // num clique, a rua diz mais que o nome de uma loja ou ponto qualquer ali perto
+      const q = f.properties;
+      campo.value = q.street ? q.street + (q.housenumber ? ", " + q.housenumber : "") : rotuloPhoton(q).titulo;
+    }
+  } catch { /* sem nome: o ponto continua marcado no mapa */ }
+  campo.placeholder = "Endereço, lugar ou clique no mapa";
+}
+
+function autocompletar(tipo) {
+  const campo = campoDe(tipo), lista = $(tipo === "origem" ? "sugOrigem" : "sugDestino");
+  let itens = [], ativo = -1, espera, controle;
+  const fechar = () => { lista.hidden = true; campo.setAttribute("aria-expanded", "false"); ativo = -1; };
+  const marcarAtivo = i => {
+    ativo = i;
+    [...lista.children].forEach((li, j) => li.setAttribute("aria-selected", j === i));
+    campo.setAttribute("aria-activedescendant", i >= 0 ? `${lista.id}-${i}` : "");
+  };
+  const escolher = i => {
+    const it = itens[i];
+    if (!it) return;
+    fechar();
+    definirPonto(tipo, it.latlng, it.titulo);
+    if (origem && destino) {
+      const celular = window.innerWidth <= 720;
+      mapa.fitBounds(L.latLngBounds([origem.getLatLng(), destino.getLatLng()]).pad(0.15), celular
+        ? { paddingBottomRight: [0, $("painel").offsetHeight] }
+        : { paddingTopLeft: [400, 0] });
+    } else {
+      campoDe(tipo === "origem" ? "destino" : "origem").focus();
+      mapa.panTo(it.latlng);
+    }
+  };
+  const mostrarLista = () => {
+    lista.innerHTML = itens.length
+      ? itens.map((it, i) => `<li role="option" id="${lista.id}-${i}" aria-selected="false">${escapar(it.titulo)}<small>${escapar(it.detalhe)}</small></li>`).join("")
+      : `<li class="vazio">Nenhum endereço encontrado na cidade de São Paulo.</li>`;
+    lista.hidden = false;
+    campo.setAttribute("aria-expanded", "true");
+    marcarAtivo(itens.length ? 0 : -1);
+  };
+  async function buscar() {
+    const q = campo.value.trim();
+    if (q.length < 3) { fechar(); return; }
+    controle?.abort();
+    controle = new AbortController();
+    const centro = mapa.getCenter();
+    try {
+      const r = await fetch(`${PHOTON}/api/?q=${encodeURIComponent(q)}&limit=8&bbox=${CAIXA_SP}&lat=${centro.lat}&lon=${centro.lng}`, { signal: controle.signal });
+      const dados = await r.json();
+      itens = dados.features
+        .map(f => ({ latlng: L.latLng(f.geometry.coordinates[1], f.geometry.coordinates[0]), ...rotuloPhoton(f.properties) }))
+        .filter(it => dentroDaArea(it.latlng.lat, it.latlng.lng))
+        .slice(0, 6);
+      if (document.activeElement === campo) mostrarLista();
+    } catch (err) {
+      if (err.name !== "AbortError") { itens = []; lista.innerHTML = `<li class="vazio">A busca de endereços não respondeu. Tente de novo ou clique no mapa.</li>`; lista.hidden = false; }
+    }
+  }
+  campo.addEventListener("input", () => { clearTimeout(espera); espera = setTimeout(buscar, 300); });
+  campo.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown" && itens.length) { e.preventDefault(); lista.hidden ? mostrarLista() : marcarAtivo((ativo + 1) % itens.length); }
+    else if (e.key === "ArrowUp" && itens.length) { e.preventDefault(); marcarAtivo((ativo - 1 + itens.length) % itens.length); }
+    else if (e.key === "Enter") { e.preventDefault(); if (!lista.hidden && ativo >= 0) escolher(ativo); else buscar(); }
+    else if (e.key === "Escape") fechar();
+  });
+  lista.addEventListener("mousedown", e => {  // mousedown: acontece antes do blur do campo
+    const li = e.target.closest("li[role=option]");
+    if (li) { e.preventDefault(); escolher([...lista.children].indexOf(li)); }
+  });
+  campo.addEventListener("blur", fechar);
+}
+const escapar = t => t.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+autocompletar("origem");
+autocompletar("destino");
 
 // linha de metrô no mapa: contorno branco + cor da linha
 function desenharLinha(coords, cor, tracejada) {
@@ -476,7 +626,6 @@ async function calcular() {
   if (!origem || !destino) return;
   const meu = ++pedido;
   const o = origem.getLatLng(), d = destino.getLatLng();
-  $("carregando").style.visibility = "visible";
   try {
     const r = await api(`/api/rota?olat=${o.lat}&olon=${o.lng}&dlat=${d.lat}&dlon=${d.lng}&alfa=${$("alfa").value}&raio=${raioAtual()}`);
     if (meu !== pedido) return;
@@ -488,12 +637,10 @@ async function calcular() {
     mostrar(r, mesma);
     instrucao("Arraste os pontos ou mude o peso da segurança para comparar.");
   } catch (err) {
-    if (meu !== pedido) return;
+    if (meu !== pedido || err.substituido) return;
     camadaRotas.clearLayers();
     $("resultado").hidden = true;
     instrucao(err.message, true);
-  } finally {
-    if (meu === pedido) $("carregando").style.visibility = "hidden";
   }
 }
 
@@ -508,7 +655,7 @@ function blocoRota(nome, cor, rota, maior) {
   return `<div class="rota" style="--cor:${cor}">
     <div class="rota-cab"><span class="rota-nome">${nome}</span><span class="rota-dist">${distTxt(rota.distancia)}</span></div>
     ${faixa(rota, maior)}
-    <div class="rota-meta">Passa, em média, por ruas mais perigosas que <b>${fmt(100 * rota.risco_medio)}%</b> do Centro</div>
+    <div class="rota-meta">Passa, em média, por ruas mais perigosas que <b>${fmt(100 * rota.risco_medio)}%</b> da cidade</div>
   </div>`;
 }
 
@@ -597,9 +744,9 @@ async function abrirAnimacao() {
     iniciarAnimacao();
     $("fecharAnim").focus();
   } catch (err) {
-    instrucao(err.message, true);
+    if (!err.substituido) instrucao(err.message, true);
   } finally {
-    $("abrirAnim").textContent = "Ver a busca acontecer";
+    if ($("abrirAnim")) $("abrirAnim").textContent = "Ver a busca acontecer";
   }
 }
 
@@ -625,8 +772,11 @@ function iniciarAnimacao() {
   }
   $("veredito").textContent = "";
 
+  // numa rota que cruza a cidade o Dijkstra visita centenas de milhares de esquinas:
+  // a velocidade cresce com o tamanho da busca para a animação durar segundos, não minutos
+  const escala = Math.max(1, nDij / 6000);
   const passo = () => {
-    const porQuadro = Number(velocidadeAtual());
+    const porQuadro = Math.ceil(Number(velocidadeAtual()) * escala);
     for (const l of lados) {
       if (l.fim) continue;
       const novos = [];
@@ -636,7 +786,7 @@ function iniciarAnimacao() {
         if (t.length === 4) novos.push([[t[0], t[1]], [t[2], t[3]]]);
       }
       if (novos.length) L.polyline(novos, { color: l.cor, weight: 1.6, opacity: 0.9, interactive: false }).addTo(l.camada);
-      l.cont.innerHTML = `${fmt(l.i)}<small>esquinas, ${fmt(100 * l.i / totalNos)}% do Centro</small>`;
+      l.cont.innerHTML = `${fmt(l.i)}<small>esquinas, ${fmt(100 * l.i / totalNos, totalNos > 100000 ? 1 : 0)}% da cidade</small>`;
       l.barra.style.width = `${100 * l.i / nDij}%`;
       if (l.i >= l.arvore.length) {
         l.fim = true;
@@ -667,27 +817,28 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && $("anim").
     const info = await api("/api/info");
     const [[a, b], [c, d]] = info.limites;
     if (info.area) desenharArea(info.area);
-    // enquadra o Centro na parte do mapa que o painel não cobre
+    // enquadra a cidade na parte do mapa que o painel não cobre
     const celular = window.innerWidth <= 720;
     mapa.fitBounds([[a, b], [c, d]], celular
       ? { paddingBottomRight: [0, $("painel").offsetHeight] }
       : { paddingTopLeft: [400, 0] });
-    $("fonte").textContent = `Caminhos a pé que desviam das ruas com mais furtos e roubos de celular: ${fmt(info.ocorrencias)} registros de 2025 nos 8 distritos do Centro.`;
+    instrucao("Digite os endereços ou clique no mapa para marcar a origem.");
+    $("fonte").textContent = `Caminhos a pé que desviam das ruas com mais furtos e roubos de celular: ${fmt(info.ocorrencias)} registros de 2025 na cidade de São Paulo.`;
     await carregarRisco();
     // link direto: ?o=lat,lon&d=lat,lon (útil na apresentação)
     const q = new URLSearchParams(location.search);
     const ponto = s => s && s.split(",").map(Number);
     const po = ponto(q.get("o")), pd = ponto(q.get("d"));
     if (po && pd) {
-      origem = marcador(L.latLng(po), "origem");
-      destino = marcador(L.latLng(pd), "destino");
-      $("limpar").disabled = false;
+      definirPonto("origem", L.latLng(po));
+      definirPonto("destino", L.latLng(pd));
       await calcular();
       const qa = q.get("anim");
       if (qa === "curta" || qa === "segura") { qualAnim = qa; abrirAnimacao(); }
     }
   } catch (err) {
     console.error(err);
+    if (err.substituido) return;
     instrucao(ESTATICO
       ? "Não foi possível carregar o Python no navegador. Recarregue a página."
       : "Não foi possível falar com o servidor. Confira se ele está rodando: python src/servidor.py", true);
