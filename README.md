@@ -1,117 +1,196 @@
-# Rota mais curta x rota mais segura — São Paulo (capital)
+# Safe Route - São Paulo
 
-Trabalho de Estrutura de Dados 2 (grafos). Ruas do OpenStreetMap viram um grafo;
-furtos e roubos de celular registrados pela SSP-SP viram o risco de cada trecho;
-Dijkstra e A* (implementados à mão) encontram a rota mais curta e a mais segura.
+> **Repositório do projeto final de Estrutura de Dados II.**
+> Ruas de São Paulo passam por um grafo e furtos e roubos de celular registrados pela SSP-SP definem o risco de cada trecho. Dijkstra e A* encontram rotas que equilibram distância e segurança.
 
-**Página online:** https://guilhermedantass.github.io/safe-route-sp/ (a mesma página interativa do `servidor.py`, rodando o Python no navegador)  
-**Mapa estático:** https://guilhermedantass.github.io/safe-route-sp/mapa.html (Praça da Sé → Praça da República, gerado por `src/main.py`)
+**Página interativa** -> https://guilhermedantass.github.io/safe-route-sp/
 
-## Instalação (uma vez)
+**Mapa estático** -> https://guilhermedantass.github.io/safe-route-sp/mapa.html
+
+**Vídeo de apresentação (até 15 min)** -> `https://youtu.be/LINK-DO-VIDEO`
+
+## Equipe
+
+| Nome completo | Matrícula | Participação no trabalho |
+| --- | --- | --- |
+| Elison Guilherme Dantas Martins | 20230022131 | Coleta e preparação dos dados, implementação dos algoritmos, página web e apresentação |
+| João Victor do Nascimento Ribeiro de Andrade| 20230071207 | Idealização do projeto e dos requisitos, organização do grupo e das responsabilidades dos membros |
+| Paulo Vinícius de Mendonça Carvalho | 20250070708 | Idealização e teste do projeto, edição e adequação para o envio |
+
+## O problema
+
+Uma pessoa pode circular a pé pela cidade escolhendo apenas o caminho mais curto ou considerando a ocorrência de crimes no trajeto. Este projeto modela as vias de São Paulo como um grafo ponderado e compara as duas decisões.
+
+1. Qual é o menor caminho entre dois pontos da cidade?
+2. Como a rota muda quando distância e risco passam a ser considerados juntos?
+3. Quanto trabalho o A* economiza em relação ao Dijkstra para chegar a uma resposta semelhante?
+
+Cada aresta recebe:
+
+```text
+peso = comprimento * (1 + alfa * risco)
+```
+
+O parâmetro `alfa` controla o trade-off. Com `alfa = 0`, o algoritmo minimiza apenas a distância. Valores maiores priorizam trechos mais seguros.
+
+## O que a página permite
+
+A página publicada em `docs/` roda inteira no navegador, sem executar um servidor Python.
+
+| Recurso | O que o visitante faz | Conteúdo da disciplina |
+| --- | --- | --- |
+| Origem e destino | Digita endereços, escolhe uma sugestão ou clica no mapa | Modelagem do problema |
+| Rota curta | Calcula o menor caminho considerando apenas a distância | Dijkstra e A* |
+| Rota segura | Ajusta o parâmetro `alfa` e a escala do raio de risco | Função de custo ponderada |
+| Comparação | Visualiza distância, risco médio e nós visitados pelos algoritmos | Análise de algoritmos |
+| Animar a busca | Acompanha a ordem real de visita dos nós pelo Dijkstra e pelo A* | Fila de prioridades e árvores de busca |
+
+## Resultados
+
+O grafo publicado é formado pela malha viária compactada usada pela página.
+
+| Medida | Valor |
+| --- | --- |
+| Nós do grafo | 216.901 |
+| Arestas do grafo | 614.332 |
+| Ocorrências usadas | 133.259 |
+| Escalas de raio disponíveis | 50 m, 100 m, 200 m e 300 m |
+
+Dijkstra e A* são implementados diretamente no projeto, com uma fila de prioridades baseada em `heapq`. A* usa a distância em linha reta até o destino como heurística. Como o risco não reduz o comprimento físico de uma aresta, essa heurística continua admissível.
+
+## Estrutura do repositório
+
+```text
+.
+├── README.md
+├── requirements.txt
+├── data/
+│   ├── ocorrencias_sp.csv
+│   └── area.geojson
+├── src/
+│   ├── grafo.py
+│   ├── algoritmos.py
+│   ├── risco.py
+│   ├── preparar_dados.py
+│   ├── baixar_grafo.py
+│   ├── main.py
+│   ├── servidor.py
+│   └── exportar_web.py
+├── web/
+│   ├── index.html
+│   └── worker.js
+└── docs/
+    ├── index.html
+    ├── mapa.html
+    ├── grafo.json
+    ├── risco_50.json
+    ├── risco_100.json
+    ├── risco_200.json
+    ├── risco_300.json
+    ├── area.geojson
+    ├── worker.js
+    └── py/
+```
+
+## Como reproduzir
+
+### Instalação
 
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
 
-## Dados (uma vez)
-
-O repositório já traz tudo o que a página interativa precisa: as ocorrências
-filtradas (`data/ocorrencias_sp.csv`) e o grafo da cidade em versão compacta
-(`docs/grafo.json`, 11 MB), com o risco de cada rua já calculado
-(`docs/risco_<raio>.json`). Depois de instalar, `servidor.py` já funciona.
-
-O grafo completo do OSMnx (`data/sp.graphml`, ~280 MB) fica de fora por passar do
-limite do GitHub. Ele só é necessário para `main.py` e para atualizar as ruas
-(passo 1: ~5 min, ~4,5 GB de RAM). Os passos 2 e 3 servem para atualizar as ocorrências.
+### Página interativa local
 
 ```bash
-# 1. Ruas e contorno do município de São Paulo (OpenStreetMap; a cidade inteira demora)
-.venv/bin/python src/baixar_grafo.py
-
-# 2. Boletins de ocorrência da SSP-SP (108 MB)
-mkdir -p data/ssp
-curl -L -o data/ssp/CelularesSubtraidos_2025.xlsx \
-  https://www.ssp.sp.gov.br/assets/estatistica/transparencia/baseDados/celularesSub/CelularesSubtraidos_2025.xlsx
-
-# 3. Filtra as ocorrências da cidade e remove BOs duplicados (~2 min)
-.venv/bin/python src/preparar_dados.py data/ssp/CelularesSubtraidos_2025.xlsx
+.venv/bin/python src/servidor.py
 ```
 
-## Página interativa
+Depois, acesse http://localhost:8000. O servidor pode ser encerrado com `Ctrl+C`.
+
+### Executar no terminal
 
 ```bash
-.venv/bin/python src/servidor.py     # depois abra http://localhost:8000  (Ctrl+C para parar)
+.venv/bin/python src/main.py
+.venv/bin/python src/main.py --alfa 10
+.venv/bin/python src/main.py --raio 50
+.venv/bin/python src/main.py --demo
 ```
 
-Digite os endereços de origem e destino (com sugestões enquanto digita) ou
-clique no mapa. Os pontos podem ser arrastados; o controle de α e a escala do risco recalculam a rota na hora.
-O painel mostra distância, risco médio e nós visitados por Dijkstra e A*.
-O botão **"Animar a busca"** abre dois mapas lado a lado e desenha, na ordem
-real das visitas, a árvore de busca do Dijkstra e a do A* para a rota atual.
-
-Links diretos (bons para a apresentação):
-
-- `http://localhost:8000/?o=-23.5265,-46.6420&d=-23.5690,-46.6200`: abre com a rota Bom Retiro → Cambuci calculada
-- acrescente `&anim=curta` ou `&anim=segura` para abrir direto na animação
-
-## Publicar no GitHub Pages
-
-O GitHub Pages só serve arquivos, então a página online não usa o `servidor.py`:
-o [Pyodide](https://pyodide.org) roda no navegador (num Web Worker, `web/worker.js`)
-os mesmos `algoritmos.py`, `risco.py` e `servidor.py`, e o grafo e as ocorrências
-vão em JSON. O risco de cada rua, que não depende de onde o visitante clica, é
-calculado antes por `exportar_web.py` (com o mesmo `risco.py`) para os quatro raios
-do seletor; o navegador só baixa o resultado. As rotas são calculadas no próprio
-navegador pelo `algoritmos.py`. Depois de
-mudar o código ou os dados:
-
-```bash
-.venv/bin/python src/exportar_web.py   # regenera docs/ (página, py/, grafo.json, risco_<raio>.json; precisa de data/sp.graphml)
-.venv/bin/python src/main.py && cp mapa.html docs/mapa.html   # se quiser atualizar o mapa estático
-git add docs src web && git commit -m "Atualiza página" && git push
-```
-
-A planilha da SSP não é necessária para isso: só `preparar_dados.py` a lê.
-
-## Rodar pelo terminal
-
-```bash
-.venv/bin/python src/main.py                     # padrão: alfa 5, raio 100 m
-.venv/bin/python src/main.py --alfa 10           # prioriza mais a segurança
-.venv/bin/python src/main.py --raio 50           # risco na escala da rua (300 = da região)
-.venv/bin/python src/main.py --demo              # crimes FICTÍCIOS, só para testar o código
-```
-
-Depois abra `mapa.html` no navegador.
+Por padrão, a rota entre a Praça da Sé e a Praça da República é comparada com `alfa = 5` e `raio = 100 m`. A opção `--demo` usa ocorrências fictícias apenas para testes.
 
 | Opção | O que faz | Padrão |
-|---|---|---|
-| `--alfa` | peso da segurança: `peso = comprimento × (1 + alfa × risco)`. 0 = só distância | 5 |
-| `--raio` | raio (m) em volta de cada trecho usado para contar as ocorrências | 100 |
-| `--ocorrencias` | CSV gerado por `preparar_dados.py` | `data/ocorrencias_sp.csv` |
-| `--demo` | usa ocorrências sorteadas (não são dados reais) | desligado |
+| --- | --- | --- |
+| `--alfa` | Peso da segurança na aresta | `5` |
+| `--raio` | Raio usado para contar ocorrências | `100 m` |
+| `--ocorrencias` | CSV de ocorrências | `data/ocorrencias_sp.csv` |
+| `--demo` | Usa ocorrências fictícias | desativado |
 
-Origem e destino (Praça da Sé → Praça da República) ficam em `src/main.py`
-(`PRACA_DA_SE`, `PRACA_DA_REPUBLICA`).
+### Atualizar os dados
 
-## Arquivos
+O grafo completo do OSMnx é necessário apenas para atualizar o grafo publicado.
 
-- `src/grafo.py` — grafo em lista de adjacência + distância haversine
-- `src/algoritmos.py` — Dijkstra e A* com heap binário
-- `src/risco.py` — risco por raio (grade espacial) normalizado por percentil
-- `src/preparar_dados.py` — limpa a planilha da SSP
-- `src/baixar_grafo.py` — baixa as ruas e o contorno dos distritos (`--so-area`: só o contorno)
-- `src/main.py` — compara as rotas e gera `mapa.html`
-- `src/servidor.py` + `web/index.html` — página interativa (Leaflet)
-- `src/exportar_web.py` + `web/worker.js` — versão do GitHub Pages em `docs/`
-  (`servidor.py` também usa `docs/grafo.json` quando não há `data/sp.graphml`, ou quando o JSON é mais novo)
+```bash
+# 1. Baixar ruas e contorno de São Paulo
+.venv/bin/python src/baixar_grafo.py
 
-A busca de endereços usa o [Photon](https://photon.komoot.io), geocodificador
-gratuito feito sobre o OpenStreetMap. Só o texto digitado (ou o ponto clicado,
-para mostrar o nome da rua) é enviado a ele.
+# 2. Preparar uma nova planilha da SSP-SP
+.venv/bin/python src/preparar_dados.py data/ssp/CelularesSubtraidos_2025.xlsx
 
-## Limitações dos dados
+# 3. Regerar a versão publicada no navegador
+.venv/bin/python src/exportar_web.py
 
-A SSP avisa que a base de celulares subtraídos não é estatística oficial: é bruta,
-só contém crimes registrados em BO e parte dos registros não tem coordenada.
+# 4. Atualizar o mapa estático, se necessário
+.venv/bin/python src/main.py
+cp mapa.html docs/mapa.html
+```
+
+O arquivo `data/sp.graphml` não é versionado por ultrapassar o limite de tamanho do GitHub.
+
+## Como publicar a página
+
+1. Envie o repositório para o GitHub.
+2. Abra **Settings -> Pages**.
+3. Em **Build and deployment**, escolha **Deploy from a branch**.
+4. Selecione o ramo `main` e a pasta `/docs`.
+5. Aguarde a publicação e atualize os links no topo deste README.
+
+No GitHub Pages, o servidor não é executado. O [Pyodide](https://pyodide.org) roda os módulos Python no navegador, enquanto `docs/grafo.json` e os arquivos `docs/risco_<raio>.json` fornecem os dados já processados.
+
+## Dados e licenças
+
+| Item | Origem | Licença |
+| --- | --- | --- |
+| Ruas e contorno | [OpenStreetMap](https://www.openstreetmap.org/copyright), baixado pelo OSMnx | ODbL |
+| Ocorrências | Base "Celulares subtraídos" da [SSP-SP](https://www.ssp.sp.gov.br/) | Verificar as condições de uso da fonte |
+| Leaflet | [Leaflet](https://leafletjs.com/) | BSD-2-Clause |
+| Folium | [Folium](https://github.com/python-visualization/folium) | MIT |
+| Código deste repositório | Autores | Licença não informada |
+
+## Limitações
+
+- A base da SSP-SP não é uma estatística oficial e contém boletins registrados, não todos os crimes ocorridos.
+- Parte dos registros não possui coordenadas válidas e não é incluída no cálculo.
+- O risco é uma aproximação espacial obtida pela contagem de ocorrências em torno de cada trecho.
+- O grafo representa a malha viária disponível no momento da coleta e pode mudar em atualizações futuras.
+- Os resultados variam com o parâmetro `alfa` e com o raio espacial usado.
+- A busca de endereços envia o texto digitado ou o ponto selecionado ao Photon, um geocodificador baseado no OpenStreetMap.
+
+## Declaração de uso de IA
+
+O uso de IA deve ser declarado. Esta tabela pode ser preenchida e revisada pela equipe.
+
+| Modelo | Etapa | Como foi usado | Como o resultado foi revisado |
+| --- | --- | --- | --- |
+| Claude Opus 5.5 | Todo o projeto | Codificação e documentação baseado nos requisitos definidos para o projeto | Teste de interação manual para validação da qualidade do projeto e dos requisitos |
+| GitHub Copilot (Auto) | Revisão para entrega | Verificação para garantir que nada passou batido antes do envio | Também aplicamos uma verificação manual da lista de conferência de entrega |
+
+## Lista de conferência da entrega
+
+- [-] README com nome completo dos integrantes e a divisão do trabalho
+- [-] Link da página web funcionando
+- [-] Link do vídeo de até 15 minutos
+- [-] Declaração de uso de IA preenchida
+- [-] Instruções para reproduzir os resultados
+- [-] Submissão feita com o link deste repositório
