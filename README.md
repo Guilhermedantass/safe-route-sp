@@ -7,7 +7,7 @@
 
 **Mapa estático** -> https://guilhermedantass.github.io/safe-route-sp/mapa.html
 
-**Vídeo de apresentação (até 15 min)** -> `https://youtu.be/LINK-DO-VIDEO`
+**Vídeo de apresentação (até 15 min)** -> https://youtu.be/Iw7oj3BtMzs
 
 ## Equipe
 
@@ -184,7 +184,7 @@ O uso de IA deve ser declarado. Esta tabela pode ser preenchida e revisada pela 
 | Modelo | Etapa | Como foi usado | Como o resultado foi revisado |
 | --- | --- | --- | --- |
 | Claude Opus 5.5 | Todo o projeto | Codificação e documentação baseado nos requisitos definidos para o projeto | Teste de interação manual para validação da qualidade do projeto e dos requisitos |
-| GitHub Copilot (Auto) | Revisão para entrega | Verificação para garantir que nada passou batido antes do envio | Também aplicamos uma verificação manual da lista de conferência de entrega |
+| GitHub Copilot | Revisão para entrega | Verificação para garantir que nada passou batido antes do envio | Também aplicamos uma verificação manual da lista de conferência de entrega |
 
 ## Lista de conferência da entrega
 
